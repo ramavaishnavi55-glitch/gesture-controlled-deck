@@ -227,11 +227,15 @@
           </div>
 
           <div class="panel-actions">
-            <button id="uploadPdfBtn" class="btn btn-secondary btn-sm" title="Upload or drop lecture docs (PDF, DOCX, PPTX, TXT, MD, or Image for OCR)">
+            <button id="uploadPdfBtn" class="btn btn-secondary btn-sm" title="Upload or drop PDF, DOCX, PPTX, TXT, MD, Image (OCR), or Audio">
               <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2" fill="none"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="12" y1="18" x2="12" y2="12"></line><line x1="9" y1="15" x2="12" y2="12"></line><line x1="15" y1="15" x2="12" y2="12"></line></svg>
               Import Doc / OCR
             </button>
-            <input type="file" id="pdfFileInput" accept=".pdf,.docx,.pptx,.txt,.md,.markdown,.png,.jpg,.jpeg,.webp,.bmp,.gif" style="display: none;" />
+            <input type="file" id="pdfFileInput" accept=".pdf,.docx,.pptx,.txt,.md,.markdown,.png,.jpg,.jpeg,.webp,.bmp,.gif,.mp3,.wav,.m4a,.ogg,.webm,.flac" style="display: none;" />
+            <button id="recordAudioBtn" class="btn btn-secondary btn-sm" title="Record live lecture audio & transcribe to notes">
+              <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2" fill="none"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2"></path><line x1="12" y1="19" x2="12" y2="23"></line><line x1="8" y1="23" x2="16" y2="23"></line></svg>
+              <span id="recordAudioBtnText">Record Audio</span>
+            </button>
             <button id="loadSampleBtn" class="btn btn-secondary btn-sm" title="Paste a pre-made college lecture on Neural Networks & AI">
               <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2" fill="none"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg>
               Load Sample
@@ -253,6 +257,17 @@
           <span id="pdfParseStatusText">Extracting lecture text from PDF (Page 1 of 5)...</span>
         </div>
 
+        <!-- Live Audio Recording & Transcription Banner -->
+        <div id="audioRecorderBanner" class="audio-recorder-banner hidden">
+          <div class="audio-rec-left">
+            <span class="rec-dot"></span>
+            <strong>Recording Lecture</strong>
+            <span id="audioRecordTimer" class="audio-timer">00:00</span>
+            <span id="audioInterimText" class="audio-interim-text">Listening...</span>
+          </div>
+          <button id="stopAudioBtn" class="btn btn-danger btn-xs" type="button">⏹ Stop &amp; Transcribe</button>
+        </div>
+
         <!-- Editable Note Title Bar -->
         <div class="note-title-bar">
           <input 
@@ -272,20 +287,40 @@
           </div>
         </div>
 
-        <!-- Main Input Textarea with Drag & Drop Overlay -->
+        <!-- Markdown Formatting Toolbar & View Mode Switcher -->
+        <div id="markdownToolbar" class="md-toolbar" role="toolbar" aria-label="Markdown Formatting">
+          <div class="md-format-group">
+            <button type="button" class="md-tool-btn" data-md-action="bold" title="Bold (**text**)"><strong>B</strong></button>
+            <button type="button" class="md-tool-btn" data-md-action="italic" title="Italic (*text*)"><em>I</em></button>
+            <button type="button" class="md-tool-btn" data-md-action="heading" title="Heading (## )">H2</button>
+            <button type="button" class="md-tool-btn" data-md-action="ul" title="Bullet List (- )">• List</button>
+            <button type="button" class="md-tool-btn" data-md-action="ol" title="Numbered List (1. )">1. List</button>
+            <button type="button" class="md-tool-btn" data-md-action="quote" title="Blockquote (&gt; )">“Quote”</button>
+            <button type="button" class="md-tool-btn" data-md-action="code" title="Inline Code (`code`)">&lt;/&gt;</button>
+            <button type="button" class="md-tool-btn" data-md-action="table" title="Insert Markdown Table">Table</button>
+          </div>
+          <div class="md-mode-group" role="group" aria-label="Editor View Mode">
+            <button type="button" id="editorModeWriteBtn" class="md-mode-btn active" title="Plain Markdown Editor">Edit</button>
+            <button type="button" id="editorModeSplitBtn" class="md-mode-btn" title="Side-by-side Editor & Live Preview">Split</button>
+            <button type="button" id="editorModePreviewBtn" class="md-mode-btn" title="Rendered Markdown Preview">Preview</button>
+          </div>
+        </div>
+
+        <!-- Main Input Textarea & Markdown Live Preview with Drag & Drop Overlay -->
         <div class="textarea-container" id="textareaContainer">
           <textarea
             id="notesInput"
-            placeholder="Type, paste, or drag-and-drop PDF, DOCX, PPTX, TXT, MD, or scanned images (OCR)... (at least 3-4 sentences for best AI summary results)"
+            placeholder="Type Markdown, record audio, or drag-and-drop PDF, DOCX, PPTX, TXT, MD, audio, or images (OCR)..."
             spellcheck="true"
           ></textarea>
+          <div id="markdownPreviewPane" class="markdown-preview hidden" aria-label="Markdown Live Preview"></div>
 
           <!-- Drag and Drop Active Overlay -->
           <div id="dropZoneOverlay" class="dropzone-overlay hidden">
             <div class="dropzone-card">
               <div class="dropzone-icon">📄</div>
-              <h3>Drop PDF, DOCX, PPTX, or Image Here</h3>
-              <p>Text &amp; OCR extracted 100% offline &amp; private in your browser</p>
+              <h3>Drop PDF, DOCX, PPTX, Audio, or Image Here</h3>
+              <p>Text, OCR &amp; Whisper audio transcription run 100% locally in your browser</p>
             </div>
           </div>
         </div>
@@ -406,13 +441,17 @@
             <div id="emptyFlashcardsState" class="empty-state">
               <div class="empty-state-icon">🎴</div>
               <h3>Flip-Cards Not Ready</h3>
-              <p>Your notes summary will be transformed into active-recall revision flashcards right here.</p>
+              <p>Your notes summary will be transformed into active-recall revision flashcards right here, or you can create custom cards manually.</p>
+              <button id="emptyAddFlashcardBtn" class="btn btn-primary btn-sm" style="margin-top: 1rem;">+ Add Custom Card</button>
             </div>
 
             <div id="activeFlashcardsContent" class="flashcards-wrapper hidden">
               <div class="flashcards-top-bar">
-                <span class="flashcard-instruction">💡 Click any card to flip between Question and Answer</span>
-                <div style="display:flex;gap:0.5rem;">
+                <span class="flashcard-instruction">💡 Click any card to flip, or edit/export your deck</span>
+                <div class="flashcards-actions-group">
+                  <button id="addFlashcardBtn" class="btn btn-primary btn-sm" title="Create a new custom flashcard">+ Add Card</button>
+                  <button id="exportAnkiBtn" class="btn btn-secondary btn-sm" title="Export deck for Anki import (.txt tab-separated)">⬇ Anki</button>
+                  <button id="exportCsvBtn" class="btn btn-secondary btn-sm" title="Export deck as standard CSV (.csv)">⬇ CSV</button>
                   <button id="reviewModeBtn" class="btn btn-secondary btn-sm" title="Full-screen focused card review">🎴 Review Mode</button>
                   <button id="flipAllCardsBtn" class="btn btn-ghost btn-sm">Flip All</button>
                 </div>
@@ -624,6 +663,29 @@
           <button id="fcReviewFlip" class="btn btn-ghost">Flip Card</button>
           <button id="fcReviewNext" class="btn btn-primary">Next →</button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================================
+       MODAL: CREATE / EDIT CUSTOM FLASHCARD
+       ======================================================== -->
+  <div id="flashcardEditorModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="flashcardEditorTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="flashcardEditorTitle">✏️ Create Flashcard</h3>
+        <button id="closeFlashcardEditorBtn" class="modal-close-btn" aria-label="Close dialog">✕</button>
+      </div>
+      <div class="modal-body">
+        <label for="fcEditQuestion" class="modal-label">Front (Question / Prompt)</label>
+        <textarea id="fcEditQuestion" class="modal-input modal-textarea" rows="3" placeholder="e.g. What is the role of an activation function?"></textarea>
+
+        <label for="fcEditAnswer" class="modal-label" style="margin-top: 0.9rem;">Back (Answer / Explanation)</label>
+        <textarea id="fcEditAnswer" class="modal-input modal-textarea" rows="4" placeholder="e.g. Introduces non-linearity so multi-layer networks can learn complex functions."></textarea>
+      </div>
+      <div class="modal-footer">
+        <button id="cancelFlashcardBtn" class="btn btn-ghost btn-sm">Cancel</button>
+        <button id="saveFlashcardBtn" class="btn btn-primary btn-sm">Save Flashcard</button>
       </div>
     </div>
   </div>

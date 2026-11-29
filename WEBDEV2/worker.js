@@ -58,11 +58,32 @@ class SummarizerPipeline {
 }
 
 /**
+ * Singleton Pattern: Whisper Speech-to-Text Pipeline Manager
+ * Runs 100% in-browser speech transcription using Xenova/whisper-tiny.en.
+ */
+class TranscriberPipeline {
+  static task = 'automatic-speech-recognition';
+  static model = 'Xenova/whisper-tiny.en';
+  static instance = null;
+
+  static async getInstance(progressCallback = null) {
+    if (this.instance === null) {
+      console.log(`[Worker] Initializing ${this.model}...`);
+      this.instance = await pipeline(this.task, this.model, {
+        progress_callback: progressCallback,
+      });
+      console.log(`[Worker] Speech model ${this.model} loaded successfully into memory.`);
+    }
+    return this.instance;
+  }
+}
+
+/**
  * Message Event Listener:
  * Receives execution tasks from the main UI thread (script.js).
  */
 self.addEventListener('message', async (event) => {
-  const { action, text, options } = event.data;
+  const { action, text, options, audio } = event.data;
 
   // --------------------------------------------------------------------------
   // ACTION: SUMMARIZE
@@ -130,6 +151,54 @@ self.addEventListener('message', async (event) => {
       self.postMessage({
         type: 'error',
         error: error.message || 'An error occurred during in-browser model execution.'
+      });
+    }
+  }
+
+  // --------------------------------------------------------------------------
+  // ACTION: TRANSCRIBE AUDIO (Whisper Tiny In-Browser ASR)
+  // --------------------------------------------------------------------------
+  else if (action === 'transcribe') {
+    try {
+      self.postMessage({
+        type: 'status',
+        status: 'loading_model',
+        message: 'Loading Whisper speech recognition model into browser memory...'
+      });
+
+      const transcriber = await TranscriberPipeline.getInstance((progressData) => {
+        self.postMessage({
+          type: 'download_progress',
+          data: progressData
+        });
+      });
+
+      self.postMessage({
+        type: 'status',
+        status: 'transcribing',
+        message: 'Transcribing lecture audio locally with Whisper...'
+      });
+
+      const startTime = performance.now();
+      const result = await transcriber(audio, {
+        chunk_length_s: 30,
+        stride_length_s: 5,
+        return_timestamps: false
+      });
+
+      const inferenceTimeMs = Math.round(performance.now() - startTime);
+      const transcriptText = (result?.text || '').trim();
+
+      self.postMessage({
+        type: 'transcribe_complete',
+        text: transcriptText,
+        inferenceTimeMs: inferenceTimeMs
+      });
+    } catch (error) {
+      console.error('[Worker Transcribe Error]:', error);
+      self.postMessage({
+        type: 'transcribe_error',
+        error: error.message || 'An error occurred during in-browser audio transcription.'
       });
     }
   }

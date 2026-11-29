@@ -45,6 +45,18 @@ A 100% offline-capable, client-side AI study assistant built with **HTML5**, **C
    - Includes `manifest.json`, `icon.svg`, and `sw.js` to pre-cache the entire app shell (`index.html`, `style.css`, `script.js`, `worker.js`) and cache CDN dependencies (`PDF.js`, `JSZip`, `Tesseract.js`, `Transformers.js`, fonts) for launching offline.
    - Live online/offline status badge and one-click PWA install prompt when supported by the browser.
 
+9. **📝 Markdown Formatting Toolbar & Live Preview**
+   - Formatting toolbar for Bold, Italic, Headings, Bullet/Numbered Lists, Quotes, Code, and Markdown Tables.
+   - Switch instantly between **Edit**, **Split** (side-by-side live preview), and **Preview** modes with XSS-safe Markdown rendering (including GFM tables).
+
+10. **🎙️ Audio Lecture Recording & Local Whisper Transcription**
+    - Record live lectures with the microphone button using Web Speech API dictation (`SpeechRecognition`) and `MediaRecorder`.
+    - Automatically falls back to **100% local in-browser Whisper (`Xenova/whisper-tiny.en`)** via Web Worker when offline or when uploading/dropping `.mp3`, `.wav`, `.m4a`, `.ogg`, `.webm`, or `.flac` audio files.
+
+11. **✏️ Custom Flashcard Editor & Anki / CSV Export**
+    - Create, edit, and delete individual flashcards directly inside the Study Flashcards tab, synced automatically with IndexedDB and the SM-2 Spaced Repetition queue.
+    - Export any deck directly to **Anki Desktop** (`#separator:tab` `.txt`) or standard **RFC-4180 CSV** (`.csv`) with note tags included.
+
 ---
 
 ## 📁 Project Structure

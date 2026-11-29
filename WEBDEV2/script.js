@@ -223,6 +223,21 @@ const dropZoneOverlay = document.getElementById('dropZoneOverlay');
 const pdfParseProgressBanner = document.getElementById('pdfParseProgressBanner');
 const pdfParseStatusText = document.getElementById('pdfParseStatusText');
 
+// Markdown Toolbar & Live Preview
+const markdownToolbar = document.getElementById('markdownToolbar');
+const markdownPreviewPane = document.getElementById('markdownPreviewPane');
+const editorModeWriteBtn = document.getElementById('editorModeWriteBtn');
+const editorModeSplitBtn = document.getElementById('editorModeSplitBtn');
+const editorModePreviewBtn = document.getElementById('editorModePreviewBtn');
+
+// Live Audio Recording & Transcription
+const recordAudioBtn = document.getElementById('recordAudioBtn');
+const recordAudioBtnText = document.getElementById('recordAudioBtnText');
+const audioRecorderBanner = document.getElementById('audioRecorderBanner');
+const audioRecordTimer = document.getElementById('audioRecordTimer');
+const audioInterimText = document.getElementById('audioInterimText');
+const stopAudioBtn = document.getElementById('stopAudioBtn');
+
 // Generation Controls
 const summaryLengthSelect = document.getElementById('summaryLengthSelect');
 const summarizeBtn = document.getElementById('summarizeBtn');
@@ -246,6 +261,19 @@ const emptyFlashcardsState = document.getElementById('emptyFlashcardsState');
 const activeFlashcardsContent = document.getElementById('activeFlashcardsContent');
 const flashcardsGrid = document.getElementById('flashcardsGrid');
 const flipAllCardsBtn = document.getElementById('flipAllCardsBtn');
+const emptyAddFlashcardBtn = document.getElementById('emptyAddFlashcardBtn');
+const addFlashcardBtn = document.getElementById('addFlashcardBtn');
+const exportAnkiBtn = document.getElementById('exportAnkiBtn');
+const exportCsvBtn = document.getElementById('exportCsvBtn');
+
+// Custom Flashcard Editor Modal
+const flashcardEditorModal = document.getElementById('flashcardEditorModal');
+const flashcardEditorTitle = document.getElementById('flashcardEditorTitle');
+const closeFlashcardEditorBtn = document.getElementById('closeFlashcardEditorBtn');
+const fcEditQuestion = document.getElementById('fcEditQuestion');
+const fcEditAnswer = document.getElementById('fcEditAnswer');
+const cancelFlashcardBtn = document.getElementById('cancelFlashcardBtn');
+const saveFlashcardBtn = document.getElementById('saveFlashcardBtn');
 
 // Quiz View Selectors
 const tabQuiz = document.getElementById('tabQuiz');
@@ -330,7 +358,11 @@ const state = {
   reviewSessionStats: { total: 0, correct: 0, forgotten: 0 },
   // Feature 4: Focused Review Mode
   fcReviewCards: [],
-  fcReviewIndex: 0
+  fcReviewIndex: 0,
+  // Markdown Editor & Custom Flashcard Editor & Audio Recording
+  editorMode: 'write',
+  editingFlashcardId: null,
+  isRecordingAudio: false
 };
 
 const STORAGE_KEYS = {
@@ -366,8 +398,11 @@ function initializeWorker() {
   }
 }
 
+let pendingTranscriptionResolve = null;
+let pendingTranscriptionReject = null;
+
 function handleWorkerMessage(event) {
-  const { type, status, message, data, summary, error } = event.data;
+  const { type, status, message, data, summary, text, error } = event.data;
 
   switch (type) {
     case 'status':
@@ -380,6 +415,24 @@ function handleWorkerMessage(event) {
 
     case 'complete':
       handleGenerationComplete(summary);
+      break;
+
+    case 'transcribe_complete':
+      modelProgressContainer.classList.add('hidden');
+      if (pendingTranscriptionResolve) {
+        pendingTranscriptionResolve(text || '');
+        pendingTranscriptionResolve = null;
+        pendingTranscriptionReject = null;
+      }
+      break;
+
+    case 'transcribe_error':
+      modelProgressContainer.classList.add('hidden');
+      if (pendingTranscriptionReject) {
+        pendingTranscriptionReject(new Error(error || 'Whisper transcription failed.'));
+        pendingTranscriptionResolve = null;
+        pendingTranscriptionReject = null;
+      }
       break;
 
     case 'error':
@@ -413,8 +466,14 @@ function updateDownloadProgress(data) {
 
 function updateUIStatus(status, message) {
   if (status === 'loading_model') {
+    if (pendingTranscriptionResolve) {
+      pdfParseStatusText.textContent = message || 'Loading Whisper speech model...';
+      return;
+    }
     summarizeBtn.disabled = true;
     summarizeBtnText.textContent = 'Loading Model...';
+  } else if (status === 'transcribing') {
+    pdfParseStatusText.textContent = message || 'Transcribing audio locally with Whisper...';
   } else if (status === 'generating') {
     summarizeBtn.disabled = true;
     summarizeBtnText.textContent = 'Summarizing Notes...';
@@ -807,12 +866,14 @@ async function createNewNote() {
 /**
  * Loads a selected note into the left and right workspace panels
  */
-async function selectNote(noteId) {
-  // If clicking already active note, do nothing
-  if (state.activeNoteId === noteId && state.activeNote) return;
+async function selectNote(noteId, forceReload = false) {
+  // If clicking already active note, do nothing unless forced
+  if (!forceReload && state.activeNoteId === noteId && state.activeNote) return;
 
   // Save current note before switching
-  await flushActiveNoteSave();
+  if (!forceReload) {
+    await flushActiveNoteSave();
+  }
 
   const note = await dbGet(STORES.NOTES, noteId);
   if (!note) return;
@@ -836,6 +897,7 @@ async function selectNote(noteId) {
   notesInput.value = note.content || '';
   summaryLengthSelect.value = note.summaryLength || 'medium';
   updateLiveCounters();
+  updateMarkdownPreview();
   renderNoteTags(note.tags || []);
 
   // Populate Right Panel (Summary, Bullets, Flashcards)
@@ -864,10 +926,8 @@ async function selectNote(noteId) {
     activeBulletsContent.classList.add('hidden');
     bulletsList.innerHTML = '';
 
-    emptyFlashcardsState.classList.remove('hidden');
-    activeFlashcardsContent.classList.add('hidden');
-    flashcardsGrid.innerHTML = '';
-    flashcardCountBadge.textContent = '0';
+    // Custom flashcards may still exist even without an AI summary
+    renderFlashcards(note.flashcards || []);
 
     emptyQuizState.classList.remove('hidden');
     activeQuizContent.classList.add('hidden');
@@ -905,6 +965,7 @@ async function deleteNote(noteId) {
  */
 function handleNoteInput() {
   updateLiveCounters();
+  updateMarkdownPreview();
 
   if (!state.activeNote) return;
 
@@ -1159,25 +1220,28 @@ function renderFlashcards(cards) {
   activeFlashcardsContent.classList.remove('hidden');
   flashcardsGrid.innerHTML = '';
 
-  cards.forEach(card => {
+  cards.forEach((card, index) => {
     const cardEl = document.createElement('div');
     cardEl.className = 'flashcard';
     cardEl.setAttribute('role', 'button');
     cardEl.setAttribute('tabindex', '0');
-    cardEl.setAttribute('aria-label', `Flashcard ${card.id}: Click to flip`);
+    cardEl.setAttribute('aria-label', `Flashcard ${index + 1}: Click to flip`);
 
     cardEl.innerHTML = `
       <div class="flashcard-inner">
         <!-- Front Side: Question / Prompt -->
         <div class="flashcard-face flashcard-front">
           <div class="card-header-tag">
-            <span>Card ${card.id}</span>
-            <span class="card-flip-prompt">Click to Flip 🔄</span>
+            <span>Card ${index + 1}</span>
+            <div class="card-header-actions">
+              <button type="button" class="card-action-btn edit" data-action="edit" title="Edit flashcard" aria-label="Edit flashcard">✎</button>
+              <button type="button" class="card-action-btn delete" data-action="delete" title="Delete flashcard" aria-label="Delete flashcard">🗑</button>
+            </div>
           </div>
           <div class="card-body-text">
             <strong>${escapeHtml(card.question)}</strong>
           </div>
-          <div class="card-footer-tip">Active Recall Mode</div>
+          <div class="card-footer-tip">Click to flip 🔄</div>
         </div>
 
         <!-- Back Side: Detailed Answer / Explanation -->
@@ -1189,10 +1253,22 @@ function renderFlashcards(cards) {
           <div class="card-body-text">
             ${escapeHtml(card.answer)}
           </div>
-          <div class="card-footer-tip">Verified from Notes ✓</div>
+          <div class="card-footer-tip">Active Recall Deck ✓</div>
         </div>
       </div>
     `;
+
+    cardEl.querySelectorAll('.card-action-btn').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const action = btn.getAttribute('data-action');
+        if (action === 'edit') {
+          openFlashcardEditor(card.id);
+        } else if (action === 'delete') {
+          deleteFlashcardById(card.id);
+        }
+      });
+    });
 
     // Click to flip
     cardEl.addEventListener('click', () => {
@@ -1201,6 +1277,7 @@ function renderFlashcards(cards) {
 
     // Keyboard support (Space/Enter)
     cardEl.addEventListener('keydown', (e) => {
+      if (e.target.closest('.card-action-btn')) return;
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
         cardEl.classList.toggle('is-flipped');
@@ -1209,6 +1286,174 @@ function renderFlashcards(cards) {
 
     flashcardsGrid.appendChild(cardEl);
   });
+}
+
+// ============================================================================
+// 9B. CUSTOM FLASHCARD CRUD & ANKI / CSV EXPORT
+// ============================================================================
+
+/**
+ * Opens the flashcard modal to create a new card (cardId = null) or edit an existing card.
+ */
+function openFlashcardEditor(cardId = null) {
+  if (!state.activeNote) return;
+
+  state.editingFlashcardId = cardId;
+  if (cardId !== null) {
+    const existing = (state.activeNote.flashcards || []).find(c => c.id === cardId);
+    if (!existing) return;
+    flashcardEditorTitle.textContent = '✏️ Edit Flashcard';
+    fcEditQuestion.value = existing.question || '';
+    fcEditAnswer.value = existing.answer || '';
+  } else {
+    flashcardEditorTitle.textContent = '➕ Create Custom Flashcard';
+    fcEditQuestion.value = '';
+    fcEditAnswer.value = '';
+  }
+
+  flashcardEditorModal.classList.remove('hidden');
+  fcEditQuestion.focus();
+}
+
+function closeFlashcardEditor() {
+  state.editingFlashcardId = null;
+  flashcardEditorModal.classList.add('hidden');
+}
+
+/**
+ * Persists a newly created or edited flashcard into IndexedDB and refreshes UI + SM-2 queue.
+ */
+async function saveFlashcardFromModal() {
+  if (!state.activeNote) return;
+
+  const question = fcEditQuestion.value.trim();
+  const answer = fcEditAnswer.value.trim();
+  if (!question || !answer) {
+    alert('Please fill in both the Front (Question) and Back (Answer) fields.');
+    return;
+  }
+
+  if (!Array.isArray(state.activeNote.flashcards)) {
+    state.activeNote.flashcards = [];
+  }
+
+  if (state.editingFlashcardId !== null) {
+    const idx = state.activeNote.flashcards.findIndex(c => c.id === state.editingFlashcardId);
+    if (idx !== -1) {
+      state.activeNote.flashcards[idx] = {
+        ...state.activeNote.flashcards[idx],
+        question,
+        answer
+      };
+    }
+  } else {
+    const nextId = state.activeNote.flashcards.reduce((max, c) => Math.max(max, Number(c.id) || 0), 0) + 1;
+    state.activeNote.flashcards.push({
+      id: nextId,
+      question,
+      answer,
+      easeFactor: 2.5,
+      interval: 1,
+      repetitions: 0,
+      nextReviewDate: Date.now(),
+      lastReviewed: null
+    });
+  }
+
+  state.activeNote.updatedAt = Date.now();
+  await dbPut(STORES.NOTES, state.activeNote);
+  saveStatusIndicator.textContent = 'Saved in IndexedDB ✓';
+  renderFlashcards(state.activeNote.flashcards);
+  await rebuildReviewQueue();
+  closeFlashcardEditor();
+}
+
+/**
+ * Deletes an individual flashcard from the active note.
+ */
+async function deleteFlashcardById(cardId) {
+  if (!state.activeNote || !Array.isArray(state.activeNote.flashcards)) return;
+  if (!confirm('Delete this flashcard?')) return;
+
+  state.activeNote.flashcards = state.activeNote.flashcards.filter(c => c.id !== cardId);
+  state.activeNote.updatedAt = Date.now();
+  await dbPut(STORES.NOTES, state.activeNote);
+  saveStatusIndicator.textContent = 'Saved in IndexedDB ✓';
+  renderFlashcards(state.activeNote.flashcards);
+  await rebuildReviewQueue();
+}
+
+/**
+ * Escapes a single CSV field per RFC 4180.
+ */
+function escapeCsvField(value) {
+  const str = String(value ?? '');
+  if (/[",\r\n]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+/**
+ * Formats flashcards into standard RFC-4180 CSV (Question, Answer, Tags).
+ */
+function formatFlashcardsAsCsv(cards, tags = []) {
+  const tagString = (tags || []).join(' ');
+  const rows = ['Front,Back,Tags'];
+  (cards || []).forEach(card => {
+    rows.push([
+      escapeCsvField(card.question),
+      escapeCsvField(card.answer),
+      escapeCsvField(tagString)
+    ].join(','));
+  });
+  return rows.join('\n');
+}
+
+/**
+ * Formats flashcards into Anki Desktop native tab-delimited import text.
+ */
+function formatFlashcardsAsAnkiTsv(cards, tags = []) {
+  const cleanField = (v) => String(v ?? '').replace(/[\t\r\n]+/g, ' ').trim();
+  const tagString = (tags || []).map(t => t.replace(/\s+/g, '_')).join(' ');
+  const lines = [
+    '#separator:tab',
+    '#html:false',
+    '#tags column:3'
+  ];
+  (cards || []).forEach(card => {
+    lines.push(`${cleanField(card.question)}\t${cleanField(card.answer)}\t${cleanField(tagString)}`);
+  });
+  return lines.join('\n');
+}
+
+/**
+ * Downloads the active note's flashcards in Anki (.txt) or CSV (.csv) format.
+ */
+function exportFlashcardsDeck(format) {
+  if (!state.activeNote || !state.activeNote.flashcards || state.activeNote.flashcards.length === 0) {
+    alert('No flashcards available to export. Generate or add flashcards first.');
+    return;
+  }
+
+  const baseTitle = (state.activeNote.title || 'StudyBrain_Deck').replace(/[^a-z0-9]/gi, '_');
+  const tags = state.activeNote.tags || [];
+  const isAnki = format === 'anki';
+  const content = isAnki
+    ? formatFlashcardsAsAnkiTsv(state.activeNote.flashcards, tags)
+    : formatFlashcardsAsCsv(state.activeNote.flashcards, tags);
+
+  const blob = new Blob([content], {
+    type: isAnki ? 'text/plain;charset=utf-8' : 'text/csv;charset=utf-8'
+  });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = isAnki ? `${baseTitle}_Anki.txt` : `${baseTitle}_Flashcards.csv`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
 }
 
 function toggleFlipAllCards() {
@@ -1680,7 +1925,7 @@ function initPdfLib() {
 /**
  * Maps an uploaded/dropped File to a supported parser category.
  * @param {File} file
- * @returns {'pdf'|'docx'|'pptx'|'image'|'text'|'unsupported'}
+ * @returns {'pdf'|'docx'|'pptx'|'image'|'audio'|'text'|'unsupported'}
  */
 function detectDocumentType(file) {
   if (!file || !file.name) return 'unsupported';
@@ -1691,6 +1936,7 @@ function detectDocumentType(file) {
   if (name.endsWith('.docx') || type === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') return 'docx';
   if (name.endsWith('.pptx') || type === 'application/vnd.openxmlformats-officedocument.presentationml.presentation') return 'pptx';
   if (type.startsWith('image/') || /\.(png|jpe?g|webp|bmp|gif)$/i.test(name)) return 'image';
+  if (type.startsWith('audio/') || /\.(mp3|wav|m4a|ogg|webm|flac)$/i.test(name)) return 'audio';
   if (type.startsWith('text/') || /\.(txt|md|markdown)$/i.test(name)) return 'text';
   return 'unsupported';
 }
@@ -1718,15 +1964,22 @@ function extractParagraphsFromXml(xmlString, paragraphTag, textTag) {
 
   if (typeof DOMParser !== 'undefined') {
     const doc = new DOMParser().parseFromString(xmlString, 'text/xml');
-    const paragraphs = Array.from(doc.getElementsByTagName(paragraphTag));
-    if (paragraphs.length > 0) {
-      return paragraphs
-        .map((p) => {
-          const runs = Array.from(p.getElementsByTagName(textTag));
-          return runs.map((node) => node.textContent || '').join('').trim();
-        })
-        .filter(Boolean)
-        .join('\n');
+    const hasParseError = doc.getElementsByTagName('parsererror').length > 0;
+    if (!hasParseError) {
+      const localPara = paragraphTag.includes(':') ? paragraphTag.split(':')[1] : paragraphTag;
+      const localText = textTag.includes(':') ? textTag.split(':')[1] : textTag;
+      const nsParagraphs = Array.from(doc.getElementsByTagNameNS('*', localPara));
+      const paragraphs = nsParagraphs.length > 0 ? nsParagraphs : Array.from(doc.getElementsByTagName(paragraphTag));
+      if (paragraphs.length > 0) {
+        return paragraphs
+          .map((p) => {
+            const nsRuns = Array.from(p.getElementsByTagNameNS('*', localText));
+            const runs = nsRuns.length > 0 ? nsRuns : Array.from(p.getElementsByTagName(textTag));
+            return runs.map((node) => node.textContent || '').join('').trim();
+          })
+          .filter(Boolean)
+          .join('\n');
+      }
     }
   }
 
@@ -1925,15 +2178,65 @@ async function extractTextFromImageFile(file) {
 }
 
 /**
+ * Decodes an audio Blob/File to a 16kHz mono Float32Array required by Whisper.
+ */
+async function decodeAudioTo16kMono(blobOrFile) {
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtx) {
+    throw new Error('Web Audio API is not supported in this browser.');
+  }
+
+  const arrayBuffer = await blobOrFile.arrayBuffer();
+  const audioCtx = new AudioCtx();
+  try {
+    const decoded = await audioCtx.decodeAudioData(arrayBuffer.slice(0));
+    const targetRate = 16000;
+    const frameCount = Math.max(1, Math.ceil(decoded.duration * targetRate));
+    const offlineCtx = new OfflineAudioContext(1, frameCount, targetRate);
+    const source = offlineCtx.createBufferSource();
+    source.buffer = decoded;
+    source.connect(offlineCtx.destination);
+    source.start(0);
+    const rendered = await offlineCtx.startRendering();
+    return rendered.getChannelData(0);
+  } finally {
+    await audioCtx.close().catch(() => {});
+  }
+}
+
+/**
+ * Sends 16kHz mono PCM audio to worker.js for local Whisper transcription.
+ */
+async function transcribeAudioWithWhisper(blobOrFile, label = 'lecture audio') {
+  if (!aiWorker) {
+    throw new Error('AI Web Worker is not initialized.');
+  }
+  if (pendingTranscriptionResolve) {
+    throw new Error('Another audio transcription is already in progress.');
+  }
+
+  pdfParseProgressBanner.classList.remove('hidden');
+  pdfParseStatusText.textContent = `Decoding ${label} to 16kHz audio...`;
+  const pcm16k = await decodeAudioTo16kMono(blobOrFile);
+
+  pdfParseStatusText.textContent = `Running local Whisper transcription on ${label}...`;
+  return new Promise((resolve, reject) => {
+    pendingTranscriptionResolve = resolve;
+    pendingTranscriptionReject = reject;
+    aiWorker.postMessage({ action: 'transcribe', audio: pcm16k }, [pcm16k.buffer]);
+  });
+}
+
+/**
  * Extracts text from PDF (including scanned OCR), DOCX, PPTX, images (OCR),
- * or plain/Markdown files 100% locally in the browser.
+ * audio recordings (Whisper), or plain/Markdown files 100% locally in browser.
  */
 async function handleDocumentFile(file) {
   if (!file) return;
 
   const docType = detectDocumentType(file);
   if (docType === 'unsupported') {
-    alert('Unsupported file type. Please upload a PDF, DOCX, PPTX, TXT, MD, or image file (.png, .jpg, .webp) for OCR.');
+    alert('Unsupported file type. Please upload PDF, DOCX, PPTX, TXT, MD, image (OCR), or audio (.mp3, .wav, .webm, .m4a, .ogg).');
     return;
   }
 
@@ -1949,6 +2252,8 @@ async function handleDocumentFile(file) {
       extractedText = await extractTextFromPptxFile(file);
     } else if (docType === 'image') {
       extractedText = await extractTextFromImageFile(file);
+    } else if (docType === 'audio') {
+      extractedText = await transcribeAudioWithWhisper(file, file.name);
     } else {
       pdfParseStatusText.textContent = `Reading ${file.name}...`;
       extractedText = await file.text();
@@ -2052,6 +2357,413 @@ async function initPwaOfflineSupport() {
     } catch (err) {
       console.warn('[StudyBrain AI] Service Worker registration failed:', err);
     }
+  }
+}
+
+// ============================================================================
+// 12C. MARKDOWN LIVE PREVIEW & FORMATTING TOOLBAR
+// ============================================================================
+
+/**
+ * Renders inline Markdown formatting (code, bold, italic, strike, safe links)
+ * on an already HTML-escaped string so XSS payloads cannot execute.
+ */
+function renderInlineMarkdown(escapedStr) {
+  if (!escapedStr) return '';
+
+  const codeTokens = [];
+  let text = escapedStr.replace(/`([^`]+)`/g, (_, code) => {
+    const idx = codeTokens.length;
+    codeTokens.push(`<code>${code}</code>`);
+    return `\u0000CODE${idx}\u0000`;
+  });
+
+  text = text.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, url) => {
+    return `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+  });
+  text = text.replace(/\*\*([^*]+)\*\*|__([^_]+)__/g, (_, a, b) => `<strong>${a || b}</strong>`);
+  text = text.replace(/\*([^*\n]+)\*|_([^_\n]+)_/g, (_, a, b) => `<em>${a || b}</em>`);
+  text = text.replace(/~~([^~]+)~~/g, '<del>$1</del>');
+
+  return text.replace(/\u0000CODE(\d+)\u0000/g, (_, idx) => codeTokens[Number(idx)]);
+}
+
+/**
+ * Converts Markdown notes into sanitized HTML supporting headings, lists,
+ * blockquotes, fenced code blocks, horizontal rules, and GFM tables.
+ */
+function renderMarkdownToHtml(markdown) {
+  if (!markdown || !markdown.trim()) {
+    return '<p class="md-preview-empty">Nothing to preview yet. Switch to Edit or Split mode to write Markdown notes.</p>';
+  }
+
+  const lines = markdown.replace(/\r\n/g, '\n').split('\n');
+  const html = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const line = lines[i];
+    const trimmed = line.trim();
+
+    if (!trimmed) {
+      i++;
+      continue;
+    }
+
+    // Fenced code blocks
+    if (trimmed.startsWith('```')) {
+      const codeLines = [];
+      i++;
+      while (i < lines.length && !lines[i].trim().startsWith('```')) {
+        codeLines.push(escapeHtml(lines[i]));
+        i++;
+      }
+      i++; // consume closing ```
+      html.push(`<pre><code>${codeLines.join('\n')}</code></pre>`);
+      continue;
+    }
+
+    // Headings
+    const headingMatch = trimmed.match(/^(#{1,4})\s+(.*)$/);
+    if (headingMatch) {
+      const level = headingMatch[1].length;
+      html.push(`<h${level}>${renderInlineMarkdown(escapeHtml(headingMatch[2]))}</h${level}>`);
+      i++;
+      continue;
+    }
+
+    // Horizontal rule
+    if (/^(-{3,}|\*{3,})$/.test(trimmed)) {
+      html.push('<hr />');
+      i++;
+      continue;
+    }
+
+    // GFM Table (header row + separator row)
+    if (trimmed.startsWith('|') && i + 1 < lines.length && /^\|?\s*:?-{3,}:?(\s*\|\s*:?-{3,}:?)+\s*\|?$/.test(lines[i + 1].trim())) {
+      const parseCells = (row) => row.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
+      const headers = parseCells(trimmed);
+      i += 2; // skip header and divider
+      const bodyRows = [];
+      while (i < lines.length && lines[i].trim().startsWith('|')) {
+        bodyRows.push(parseCells(lines[i]));
+        i++;
+      }
+      const ths = headers.map(h => `<th>${renderInlineMarkdown(escapeHtml(h))}</th>`).join('');
+      const trs = bodyRows.map(cols => {
+        const tds = cols.map(c => `<td>${renderInlineMarkdown(escapeHtml(c))}</td>`).join('');
+        return `<tr>${tds}</tr>`;
+      }).join('');
+      html.push(`<table><thead><tr>${ths}</tr></thead><tbody>${trs}</tbody></table>`);
+      continue;
+    }
+
+    // Blockquotes
+    if (trimmed.startsWith('>')) {
+      const quoteLines = [];
+      while (i < lines.length && lines[i].trim().startsWith('>')) {
+        quoteLines.push(renderInlineMarkdown(escapeHtml(lines[i].trim().replace(/^>\s?/, ''))));
+        i++;
+      }
+      html.push(`<blockquote><p>${quoteLines.join('<br />')}</p></blockquote>`);
+      continue;
+    }
+
+    // Unordered list
+    if (/^[-*]\s+/.test(trimmed)) {
+      const items = [];
+      while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) {
+        items.push(`<li>${renderInlineMarkdown(escapeHtml(lines[i].replace(/^\s*[-*]\s+/, '')))}</li>`);
+        i++;
+      }
+      html.push(`<ul>${items.join('')}</ul>`);
+      continue;
+    }
+
+    // Ordered list
+    if (/^\d+\.\s+/.test(trimmed)) {
+      const items = [];
+      while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
+        items.push(`<li>${renderInlineMarkdown(escapeHtml(lines[i].replace(/^\s*\d+\.\s+/, '')))}</li>`);
+        i++;
+      }
+      html.push(`<ol>${items.join('')}</ol>`);
+      continue;
+    }
+
+    // Paragraph (coalesce contiguous non-special lines)
+    const paraLines = [];
+    while (
+      i < lines.length &&
+      lines[i].trim() &&
+      !lines[i].trim().startsWith('```') &&
+      !/^#{1,4}\s+/.test(lines[i].trim()) &&
+      !/^(-{3,}|\*{3,})$/.test(lines[i].trim()) &&
+      !lines[i].trim().startsWith('>') &&
+      !/^\s*[-*]\s+/.test(lines[i]) &&
+      !/^\s*\d+\.\s+/.test(lines[i])
+    ) {
+      paraLines.push(renderInlineMarkdown(escapeHtml(lines[i].trim())));
+      i++;
+    }
+    html.push(`<p>${paraLines.join('<br />')}</p>`);
+  }
+
+  return html.join('');
+}
+
+function updateMarkdownPreview() {
+  if (!markdownPreviewPane || state.editorMode === 'write') return;
+  markdownPreviewPane.innerHTML = renderMarkdownToHtml(notesInput.value);
+}
+
+function setEditorMode(mode) {
+  state.editorMode = mode;
+  textareaContainer.classList.remove('mode-split', 'mode-preview');
+
+  if (mode === 'split') {
+    textareaContainer.classList.add('mode-split');
+    markdownPreviewPane.classList.remove('hidden');
+  } else if (mode === 'preview') {
+    textareaContainer.classList.add('mode-preview');
+    markdownPreviewPane.classList.remove('hidden');
+  } else {
+    markdownPreviewPane.classList.add('hidden');
+  }
+
+  editorModeWriteBtn.classList.toggle('active', mode === 'write');
+  editorModeSplitBtn.classList.toggle('active', mode === 'split');
+  editorModePreviewBtn.classList.toggle('active', mode === 'preview');
+  updateMarkdownPreview();
+}
+
+/**
+ * Applies a Markdown formatting action at the current textarea selection.
+ */
+function applyMarkdownAction(action) {
+  if (state.editorMode === 'preview') {
+    setEditorMode('split');
+  }
+
+  const start = notesInput.selectionStart;
+  const end = notesInput.selectionEnd;
+  const val = notesInput.value;
+  const selected = val.slice(start, end);
+
+  const wrap = (prefix, suffix, placeholder) => {
+    const inner = selected || placeholder;
+    const replacement = `${prefix}${inner}${suffix}`;
+    notesInput.setRangeText(replacement, start, end, 'select');
+    notesInput.focus();
+  };
+
+  const insertLinePrefix = (prefix, fallback) => {
+    const lineStart = val.lastIndexOf('\n', start - 1) + 1;
+    const chunk = selected || fallback;
+    const formatted = chunk.split('\n').map(l => `${prefix}${l}`).join('\n');
+    if (selected) {
+      notesInput.setRangeText(formatted, start, end, 'end');
+    } else {
+      notesInput.setRangeText(formatted, lineStart, end, 'end');
+    }
+    notesInput.focus();
+  };
+
+  switch (action) {
+    case 'bold':
+      wrap('**', '**', 'bold text');
+      break;
+    case 'italic':
+      wrap('*', '*', 'italic text');
+      break;
+    case 'code':
+      if (selected.includes('\n')) {
+        wrap('\n```\n', '\n```\n', 'code');
+      } else {
+        wrap('`', '`', 'code');
+      }
+      break;
+    case 'heading':
+      insertLinePrefix('## ', 'Section Heading');
+      break;
+    case 'ul':
+      insertLinePrefix('- ', 'List item');
+      break;
+    case 'ol':
+      insertLinePrefix('1. ', 'Step one');
+      break;
+    case 'quote':
+      insertLinePrefix('> ', 'Key quote or definition');
+      break;
+    case 'table':
+      notesInput.setRangeText(
+        '\n| Concept | Explanation |\n|---------|-------------|\n| Term 1  | Details     |\n',
+        start,
+        end,
+        'end'
+      );
+      notesInput.focus();
+      break;
+  }
+
+  handleNoteInput();
+}
+
+// ============================================================================
+// 12D. LIVE AUDIO LECTURE RECORDING & TRANSCRIPTION
+// ============================================================================
+let mediaRecorderRef = null;
+let mediaStreamRef = null;
+let recordedAudioChunks = [];
+let speechRecognitionRef = null;
+let liveFinalTranscript = '';
+let recordingStartTs = 0;
+let recordingTimerId = null;
+
+function formatElapsedTime(ms) {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const m = String(Math.floor(totalSec / 60)).padStart(2, '0');
+  const s = String(totalSec % 60).padStart(2, '0');
+  return `${m}:${s}`;
+}
+
+function appendTranscriptToNotes(transcript) {
+  const clean = (transcript || '').trim();
+  if (!clean) return;
+  const existing = notesInput.value.trimEnd();
+  notesInput.value = existing ? `${existing}\n\n${clean}` : clean;
+  handleNoteInput();
+  notesInput.scrollTop = notesInput.scrollHeight;
+}
+
+async function startAudioRecording() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    alert('Microphone recording is not supported in this browser or requires localhost/HTTPS.');
+    return;
+  }
+
+  try {
+    mediaStreamRef = await navigator.mediaDevices.getUserMedia({ audio: true });
+    recordedAudioChunks = [];
+    liveFinalTranscript = '';
+
+    mediaRecorderRef = new MediaRecorder(mediaStreamRef);
+    mediaRecorderRef.ondataavailable = (e) => {
+      if (e.data && e.data.size > 0) recordedAudioChunks.push(e.data);
+    };
+    mediaRecorderRef.start(500);
+
+    // Enable live Web Speech API dictation alongside MediaRecorder when available
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (SpeechRec) {
+      speechRecognitionRef = new SpeechRec();
+      speechRecognitionRef.continuous = true;
+      speechRecognitionRef.interimResults = true;
+      speechRecognitionRef.lang = 'en-US';
+
+      speechRecognitionRef.onresult = (event) => {
+        let interim = '';
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          const piece = event.results[i][0].transcript;
+          if (event.results[i].isFinal) {
+            liveFinalTranscript += `${piece.trim()} `;
+          } else {
+            interim += piece;
+          }
+        }
+        audioInterimText.textContent = interim.trim() || liveFinalTranscript.trim().slice(-80) || 'Listening...';
+      };
+
+      speechRecognitionRef.onerror = (err) => {
+        console.warn('[SpeechRecognition Notice]:', err.error);
+      };
+
+      try {
+        speechRecognitionRef.start();
+      } catch (e) {
+        speechRecognitionRef = null;
+      }
+    } else {
+      audioInterimText.textContent = 'Recording audio for local Whisper transcription...';
+    }
+
+    state.isRecordingAudio = true;
+    recordingStartTs = Date.now();
+    audioRecordTimer.textContent = '00:00';
+    audioRecorderBanner.classList.remove('hidden');
+    recordAudioBtn.classList.add('is-recording');
+    recordAudioBtnText.textContent = 'Stop Mic';
+
+    recordingTimerId = setInterval(() => {
+      audioRecordTimer.textContent = formatElapsedTime(Date.now() - recordingStartTs);
+    }, 500);
+  } catch (err) {
+    console.error('Microphone access error:', err);
+    alert('Could not access microphone: ' + err.message);
+  }
+}
+
+async function stopAudioRecording() {
+  if (!state.isRecordingAudio) return;
+  state.isRecordingAudio = false;
+
+  clearInterval(recordingTimerId);
+  recordingTimerId = null;
+  audioRecorderBanner.classList.add('hidden');
+  recordAudioBtn.classList.remove('is-recording');
+  recordAudioBtnText.textContent = 'Record Audio';
+
+  if (speechRecognitionRef) {
+    try { speechRecognitionRef.stop(); } catch (_) {}
+    speechRecognitionRef = null;
+  }
+
+  const recorderStopped = new Promise((resolve) => {
+    if (!mediaRecorderRef || mediaRecorderRef.state === 'inactive') {
+      resolve();
+      return;
+    }
+    mediaRecorderRef.onstop = () => resolve();
+    mediaRecorderRef.stop();
+  });
+
+  await recorderStopped;
+
+  if (mediaStreamRef) {
+    mediaStreamRef.getTracks().forEach(track => track.stop());
+    mediaStreamRef = null;
+  }
+
+  const capturedSpeech = liveFinalTranscript.trim();
+  if (capturedSpeech) {
+    appendTranscriptToNotes(capturedSpeech);
+    return;
+  }
+
+  // Fallback to 100% local in-browser Whisper transcription if Web Speech yielded nothing
+  if (recordedAudioChunks.length > 0) {
+    try {
+      const mimeType = mediaRecorderRef?.mimeType || 'audio/webm';
+      const audioBlob = new Blob(recordedAudioChunks, { type: mimeType });
+      const whisperText = await transcribeAudioWithWhisper(audioBlob, 'recorded lecture');
+      pdfParseProgressBanner.classList.add('hidden');
+      if (whisperText) {
+        appendTranscriptToNotes(whisperText);
+      } else {
+        alert('No speech was detected in the recording.');
+      }
+    } catch (err) {
+      pdfParseProgressBanner.classList.add('hidden');
+      alert('Audio transcription failed: ' + err.message);
+    }
+  }
+}
+
+function toggleAudioRecording() {
+  if (state.isRecordingAudio) {
+    stopAudioRecording();
+  } else {
+    startAudioRecording();
   }
 }
 
@@ -2166,17 +2878,20 @@ function initEventListeners() {
 
   // Clear Note Action
   clearNotesBtn.addEventListener('click', async () => {
-    if (!state.activeNote || notesInput.value.trim() === '') return;
+    if (!state.activeNote) return;
+    if (notesInput.value.trim() === '' && !state.activeNote.summary && !(state.activeNote.flashcards || []).length) return;
     if (confirm('Clear the contents of this note?')) {
       notesInput.value = '';
       updateLiveCounters();
+      updateMarkdownPreview();
       state.activeNote.content = '';
       state.activeNote.summary = '';
       state.activeNote.bullets = [];
       state.activeNote.flashcards = [];
       state.activeNote.quiz = [];
       await flushActiveNoteSave();
-      selectNote(state.activeNote.id);
+      await selectNote(state.activeNote.id, true);
+      await rebuildReviewQueue();
     }
   });
 
@@ -2217,6 +2932,30 @@ Modern advancements have enabled edge AI, allowing neural models to execute dire
   downloadNotesBtn.addEventListener('click', exportCurrentNoteAsMarkdown);
   flipAllCardsBtn.addEventListener('click', toggleFlipAllCards);
   retakeQuizBtn.addEventListener('click', handleRetakeQuiz);
+
+  // Markdown Toolbar & Preview Mode Switcher
+  markdownToolbar.querySelectorAll('[data-md-action]').forEach(btn => {
+    btn.addEventListener('click', () => applyMarkdownAction(btn.getAttribute('data-md-action')));
+  });
+  editorModeWriteBtn.addEventListener('click', () => setEditorMode('write'));
+  editorModeSplitBtn.addEventListener('click', () => setEditorMode('split'));
+  editorModePreviewBtn.addEventListener('click', () => setEditorMode('preview'));
+
+  // Live Audio Recording & Transcription
+  recordAudioBtn.addEventListener('click', toggleAudioRecording);
+  stopAudioBtn.addEventListener('click', stopAudioRecording);
+
+  // Custom Flashcard Editor & Anki/CSV Export
+  emptyAddFlashcardBtn.addEventListener('click', () => openFlashcardEditor(null));
+  addFlashcardBtn.addEventListener('click', () => openFlashcardEditor(null));
+  exportAnkiBtn.addEventListener('click', () => exportFlashcardsDeck('anki'));
+  exportCsvBtn.addEventListener('click', () => exportFlashcardsDeck('csv'));
+  closeFlashcardEditorBtn.addEventListener('click', closeFlashcardEditor);
+  cancelFlashcardBtn.addEventListener('click', closeFlashcardEditor);
+  saveFlashcardBtn.addEventListener('click', saveFlashcardFromModal);
+  flashcardEditorModal.addEventListener('click', (e) => {
+    if (e.target === flashcardEditorModal) closeFlashcardEditor();
+  });
 
   // Feature 1: Spaced Repetition Review
   reviewShowBtn.addEventListener('click', showReviewAnswer);
@@ -2600,7 +3339,7 @@ function renderSidebarTagCloud(notes) {
 // FEATURE 3 — POMODORO STUDY TIMER
 // ============================================================================
 
-(function initPomodoro() {
+function initPomodoro() {
   // ---- Constants ----
   const POMO_DURATIONS = { focus: 1500, short: 300, long: 900 };
   const CIRCUMFERENCE   = 2 * Math.PI * 18; // r=18
@@ -2663,9 +3402,9 @@ function renderSidebarTagCloud(notes) {
 
   function applyStateClass() {
     widget.className = '';
-    if (!isRunning && sessionType === 'focus') widget.classList.add('pomo-idle');
+    if (!isRunning && sessionType === 'focus' && remaining < totalDuration) widget.classList.add('pomo-paused');
+    else if (!isRunning && sessionType === 'focus') widget.classList.add('pomo-idle');
     else if (isRunning && sessionType === 'focus') widget.classList.add('pomo-running');
-    else if (!isRunning && sessionType === 'focus') widget.classList.add('pomo-paused');
     else if (sessionType === 'short') widget.classList.add('pomo-break');
     else if (sessionType === 'long')  widget.classList.add('pomo-long-break');
 
@@ -2700,7 +3439,7 @@ function renderSidebarTagCloud(notes) {
   function sendNotification(title, body) {
     if (typeof Notification === 'undefined') return;
     if (Notification.permission === 'granted') {
-      new Notification(title, { body, tag: 'studybrain-pomodoro', icon: '/favicon.ico' });
+      new Notification(title, { body, tag: 'studybrain-pomodoro', icon: './icon.svg' });
     }
   }
 
@@ -2772,7 +3511,7 @@ function renderSidebarTagCloud(notes) {
     isRunning = true; // so onSessionComplete treats it as running
     onSessionComplete();
   });
-})();
+}
 
 
 // ============================================================================
@@ -2813,9 +3552,9 @@ function renderFcReviewCard() {
   // Reset flip on card change
   fcReviewCard.classList.remove('is-flipped');
 
-  // Disable/enable nav buttons
+  // Disable/enable nav buttons (keep Done clickable on last card)
   fcReviewPrev.disabled = idx === 0;
-  fcReviewNext.disabled = idx === cards.length - 1;
+  fcReviewNext.disabled = cards.length === 0;
   fcReviewNext.textContent = idx === cards.length - 1 ? 'Done ✓' : 'Next →';
 }
 

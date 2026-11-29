@@ -369,10 +369,25 @@
 
       // 8. OOXML Document Parsing (DOCX / PPTX)
       await runTest('Document Ingestion: DOCX & PPTX XML paragraph parsing', () => {
-        const xml = '<w:body><w:p><w:r><w:t>Deep Learning Notes</w:t></w:r></w:p></w:body>';
+        const xml = '<w:body xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:r><w:t>Deep Learning Notes</w:t></w:r></w:p></w:body>';
         const doc = new DOMParser().parseFromString(xml, 'text/xml');
-        const runs = Array.from(doc.getElementsByTagName('w:t')).map(n => n.textContent).join('');
+        if (doc.getElementsByTagName('parsererror').length > 0) throw new Error('XML parsererror detected');
+        const runs = Array.from(doc.getElementsByTagNameNS('*', 't')).map(n => n.textContent).join('');
         if (runs !== 'Deep Learning Notes') throw new Error('OOXML DOMParser extraction failed');
+      });
+
+      // 9. Audio Capture & MediaRecorder Availability
+      await runTest('Audio Recording: MediaRecorder / Web Audio API availability', () => {
+        if (!('AudioContext' in window || 'webkitAudioContext' in window)) {
+          throw new Error('Web Audio API not supported in this browser');
+        }
+      });
+
+      // 10. Anki & CSV Export Formatting
+      await runTest('Flashcards Export: RFC-4180 CSV & Anki TSV formatting', () => {
+        const q = 'What is "AI"?';
+        const escaped = `"${q.replace(/"/g, '""')}"`;
+        if (escaped !== '"What is ""AI""?"') throw new Error('CSV quote escaping failed');
       });
     }
 

@@ -553,3 +553,99 @@ test('Algorithm: OOXML paragraph extraction for DOCX and PPTX XML', () => {
     'Slide Title\nKey Concept <1>'
   );
 });
+
+// ============================================================================
+// SUITE 12: Markdown Live Preview & Formatting Toolbar
+// ============================================================================
+test('Markdown Editor: Toolbar, view mode buttons, and preview pane exist in index.html', () => {
+  assert.match(htmlContent, /id=["']markdownToolbar["']/, 'markdownToolbar must exist');
+  assert.match(htmlContent, /id=["']markdownPreviewPane["']/, 'markdownPreviewPane must exist');
+  assert.match(htmlContent, /id=["']editorModeWriteBtn["']/, 'editorModeWriteBtn must exist');
+  assert.match(htmlContent, /id=["']editorModeSplitBtn["']/, 'editorModeSplitBtn must exist');
+  assert.match(htmlContent, /id=["']editorModePreviewBtn["']/, 'editorModePreviewBtn must exist');
+  assert.match(cssContent, /\.textarea-container\.mode-split/, 'CSS must support split preview mode');
+  assert.match(cssContent, /\.textarea-container\.mode-preview/, 'CSS must support full preview mode');
+});
+
+test('Security & Rendering: renderMarkdownToHtml() formats Markdown safely and blocks XSS', () => {
+  const mdMatch = scriptContent.match(/function renderInlineMarkdown[\s\S]*?\n(?=\/\/ ===)/);
+  assert.ok(mdMatch, 'Markdown renderer functions must exist in script.js');
+
+  // Verify script tags are escaped and javascript: links are not converted to <a>
+  const fnBody = `
+    const escapeHtml = ${escapeHtml.toString()};
+    ${mdMatch[0]}
+    return { renderInlineMarkdown, renderMarkdownToHtml };
+  `;
+  const { renderMarkdownToHtml } = new Function(fnBody)();
+
+  const xssAttempt = '# Lecture <script>alert(1)</script>\n\n[Click](javascript:alert(1)) **Bold** `code`\n\n| Term | Def |\n|---|---|\n| AI | Edge |';
+  const rendered = renderMarkdownToHtml(xssAttempt);
+
+  assert.ok(!rendered.includes('<script>'), 'Raw <script> tags must be escaped');
+  assert.ok(!rendered.includes('href="javascript:'), 'javascript: URLs must not become anchor links');
+  assert.match(rendered, /<h1>.*Lecture &lt;script&gt;alert\(1\)&lt;\/script&gt;<\/h1>/);
+  assert.match(rendered, /<strong>Bold<\/strong>/);
+  assert.match(rendered, /<code>code<\/code>/);
+  assert.match(rendered, /<table><thead><tr><th>Term<\/th><th>Def<\/th><\/tr><\/thead>/);
+});
+
+// ============================================================================
+// SUITE 13: Audio Lecture Recording & Whisper Transcription
+// ============================================================================
+test('Audio Recording & Whisper: UI controls, audio accept types, and worker pipeline exist', () => {
+  assert.match(htmlContent, /id=["']recordAudioBtn["']/, 'recordAudioBtn must exist');
+  assert.match(htmlContent, /id=["']audioRecorderBanner["']/, 'audioRecorderBanner must exist');
+  assert.match(htmlContent, /id=["']stopAudioBtn["']/, 'stopAudioBtn must exist');
+  assert.match(htmlContent, /accept=["'][^"']*\.mp3[^"']*["']/, 'pdfFileInput must accept audio files');
+  assert.match(workerContent, /Xenova\/whisper-tiny\.en/, 'worker.js must configure Whisper model');
+  assert.match(workerContent, /action === ['"]transcribe['"]/, 'worker.js must handle transcribe action');
+  assert.match(scriptContent, /SpeechRecognition|webkitSpeechRecognition/, 'script.js must integrate Web Speech API');
+  assert.match(scriptContent, /MediaRecorder/, 'script.js must integrate MediaRecorder');
+});
+
+// ============================================================================
+// SUITE 14: Custom Flashcard Editing & Anki / CSV Export
+// ============================================================================
+test('Custom Flashcards & Export: Modal, buttons, and export handlers exist', () => {
+  assert.match(htmlContent, /id=["']addFlashcardBtn["']/, 'addFlashcardBtn must exist');
+  assert.match(htmlContent, /id=["']emptyAddFlashcardBtn["']/, 'emptyAddFlashcardBtn must exist');
+  assert.match(htmlContent, /id=["']exportAnkiBtn["']/, 'exportAnkiBtn must exist');
+  assert.match(htmlContent, /id=["']exportCsvBtn["']/, 'exportCsvBtn must exist');
+  assert.match(htmlContent, /id=["']flashcardEditorModal["']/, 'flashcardEditorModal must exist');
+  assert.match(htmlContent, /id=["']fcEditQuestion["']/, 'fcEditQuestion must exist');
+  assert.match(htmlContent, /id=["']fcEditAnswer["']/, 'fcEditAnswer must exist');
+});
+
+test('Algorithm: formatFlashcardsAsCsv() and formatFlashcardsAsAnkiTsv()', () => {
+  const exportFnsMatch = scriptContent.match(/function escapeCsvField[\s\S]*?(?=\nfunction exportFlashcardsDeck)/);
+  assert.ok(exportFnsMatch, 'CSV and Anki export helpers must exist in script.js');
+
+  const { formatFlashcardsAsCsv, formatFlashcardsAsAnkiTsv } = new Function(`
+    ${exportFnsMatch[0]}
+    return { formatFlashcardsAsCsv, formatFlashcardsAsAnkiTsv };
+  `)();
+
+  const cards = [
+    { id: 1, question: 'What is "ReLU"?', answer: 'Rectified Linear Unit, max(0, x)' },
+    { id: 2, question: 'Line 1\nLine 2', answer: 'Multi-line\tanswer' }
+  ];
+
+  const csv = formatFlashcardsAsCsv(cards, ['deep-learning', 'exam']);
+  assert.match(csv, /^Front,Back,Tags\n/);
+  assert.match(csv, /"What is ""ReLU""\?","Rectified Linear Unit, max\(0, x\)",deep-learning exam/);
+
+  const anki = formatFlashcardsAsAnkiTsv(cards, ['deep learning', 'exam']);
+  assert.match(anki, /^#separator:tab\n#html:false\n#tags column:3\n/);
+  assert.match(anki, /Line 1 Line 2\tMulti-line answer\tdeep_learning exam/);
+});
+
+// ============================================================================
+// SUITE 15: Regression Guards (Pomodoro, Clear Note, Review Done)
+// ============================================================================
+test('Regression: initPomodoro declaration, forceReload on clear, and clickable Review Done', () => {
+  assert.match(scriptContent, /^function initPomodoro\(\)/m, 'initPomodoro must be a top-level function declaration');
+  assert.ok(!scriptContent.includes('(function initPomodoro()'), 'initPomodoro must not be an unreachable IIFE');
+  assert.match(scriptContent, /selectNote\(state\.activeNote\.id,\s*true\)/, 'Clear note must force-reload UI');
+  assert.match(scriptContent, /fcReviewNext\.disabled\s*=\s*cards\.length\s*===\s*0/, 'Review Done button must stay clickable on last card');
+});
