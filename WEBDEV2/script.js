@@ -218,6 +218,7 @@ const saveStatusIndicator = document.getElementById('saveStatusIndicator');
 // Document / PDF Upload & Drag-and-Drop
 const uploadPdfBtn = document.getElementById('uploadPdfBtn');
 const pdfFileInput = document.getElementById('pdfFileInput');
+const quickUploadZone = document.getElementById('quickUploadZone');
 const textareaContainer = document.getElementById('textareaContainer');
 const dropZoneOverlay = document.getElementById('dropZoneOverlay');
 const pdfParseProgressBanner = document.getElementById('pdfParseProgressBanner');
@@ -243,23 +244,34 @@ const summaryLengthSelect = document.getElementById('summaryLengthSelect');
 const summarizeBtn = document.getElementById('summarizeBtn');
 const summarizeBtnText = document.getElementById('summarizeBtnText');
 
-// Output Tabs & Content
+// Output Tabs & Dedicated Independent Output Containers
 const tabBtns = document.querySelectorAll('.tab-btn');
 const tabPanes = document.querySelectorAll('.tab-pane');
+const tabAllOutputs = document.getElementById('tabAllOutputs');
+const keyPointsCountBadge = document.getElementById('keyPointsCountBadge');
 const flashcardCountBadge = document.getElementById('flashcardCountBadge');
+
+const aiGeneratingBanner = document.getElementById('aiGeneratingBanner');
+const aiGeneratingTitle = document.getElementById('aiGeneratingTitle');
+const aiGeneratingSubtitle = document.getElementById('aiGeneratingSubtitle');
+
+const summarySection = document.getElementById('summarySection');
+const keyPointsSection = document.getElementById('keyPointsSection');
+const flashcardsSection = document.getElementById('flashcardsSection');
 
 const emptySummaryState = document.getElementById('emptySummaryState');
 const activeSummaryContent = document.getElementById('activeSummaryContent');
-const summaryTextOutput = document.getElementById('summaryTextOutput');
+const summaryModelTag = document.getElementById('summaryModelTag');
+const summaryOutput = document.getElementById('summaryOutput');
 const compressionRatio = document.getElementById('compressionRatio');
 
 const emptyBulletsState = document.getElementById('emptyBulletsState');
 const activeBulletsContent = document.getElementById('activeBulletsContent');
-const bulletsList = document.getElementById('bulletsList');
+const keyPointsOutput = document.getElementById('keyPointsOutput');
 
 const emptyFlashcardsState = document.getElementById('emptyFlashcardsState');
 const activeFlashcardsContent = document.getElementById('activeFlashcardsContent');
-const flashcardsGrid = document.getElementById('flashcardsGrid');
+const flashcardsOutput = document.getElementById('flashcardsOutput');
 const flipAllCardsBtn = document.getElementById('flipAllCardsBtn');
 const emptyAddFlashcardBtn = document.getElementById('emptyAddFlashcardBtn');
 const addFlashcardBtn = document.getElementById('addFlashcardBtn');
@@ -402,7 +414,7 @@ let pendingTranscriptionResolve = null;
 let pendingTranscriptionReject = null;
 
 function handleWorkerMessage(event) {
-  const { type, status, message, data, summary, text, error } = event.data;
+  const { type, status, message, data, summary, rawOutput, modelType, text, error } = event.data;
 
   switch (type) {
     case 'status':
@@ -414,7 +426,11 @@ function handleWorkerMessage(event) {
       break;
 
     case 'complete':
-      handleGenerationComplete(summary);
+      handleGenerationComplete({
+        summary: summary || '',
+        rawOutput: rawOutput || summary || '',
+        modelType: modelType || 'summarization-only'
+      });
       break;
 
     case 'transcribe_complete':
@@ -472,31 +488,54 @@ function updateUIStatus(status, message) {
     }
     summarizeBtn.disabled = true;
     summarizeBtnText.textContent = 'Loading Model...';
+    if (aiGeneratingBanner && state.isSummarizing) {
+      aiGeneratingBanner.classList.remove('hidden');
+      aiGeneratingTitle.textContent = 'Loading Browser AI Model...';
+      aiGeneratingSubtitle.textContent = message || 'Preparing local inference engine...';
+    }
   } else if (status === 'transcribing') {
     pdfParseStatusText.textContent = message || 'Transcribing audio locally with Whisper...';
   } else if (status === 'generating') {
     summarizeBtn.disabled = true;
-    summarizeBtnText.textContent = 'Summarizing Notes...';
+    summarizeBtnText.textContent = 'Generating...';
     summarizeBtn.style.opacity = '0.85';
+    if (aiGeneratingBanner) {
+      aiGeneratingBanner.classList.remove('hidden');
+      aiGeneratingTitle.textContent = 'Generating Summary, Key Points & Flashcards...';
+      aiGeneratingSubtitle.textContent = message || 'Creating three distinct study outputs from your uploaded notes...';
+    }
   } else if (status === 'ready') {
     summarizeBtn.disabled = false;
     summarizeBtnText.textContent = 'Summarize Notes';
+    if (aiGeneratingBanner && !state.isSummarizing) {
+      aiGeneratingBanner.classList.add('hidden');
+    }
   }
 }
 
 function handleWorkerError(errorMsg) {
-  console.error('[AI Processing Error]:', errorMsg);
+  console.warn('[AI Processing Notice]:', errorMsg);
+  const wasSummarizing = state.isSummarizing;
   state.isSummarizing = false;
   summarizeBtn.disabled = false;
   summarizeBtnText.textContent = 'Summarize Notes';
   summarizeBtn.style.opacity = '1';
   modelProgressContainer.classList.add('hidden');
+  if (aiGeneratingBanner) aiGeneratingBanner.classList.add('hidden');
 
-  let alertMessage = `⚠️ AI Generation Notice:\n\n${errorMsg}`;
-  if (window.location.protocol === 'file:') {
-    alertMessage += '\n\n💡 Tip: You are opening this via file://. Modern browsers restrict Web Workers and Cache API on raw local files. Please run a local web server (e.g. VS Code Live Server or "python -m http.server 8000")!';
+  // Graceful client-side fallback when Web Worker / model download is unavailable (e.g., offline or file://)
+  if (wasSummarizing && notesInput.value.trim().length > 0) {
+    handleGenerationComplete({
+      summary: '',
+      rawOutput: '',
+      modelType: 'local-fallback',
+      isFallback: true,
+      fallbackReason: errorMsg
+    });
+    return;
   }
-  alert(alertMessage);
+
+  showToast('AI generation notice: ' + errorMsg.substring(0, 120), 'warning', 6000);
 }
 
 // ============================================================================
@@ -648,7 +687,7 @@ function renderNotebookSelector() {
 async function handleCreateNotebook() {
   const name = notebookNameInput.value.trim();
   if (!name) {
-    alert('Please enter a name for the course or notebook.');
+    showToast('Please enter a name for the course.', 'warning');
     notebookNameInput.focus();
     return;
   }
@@ -692,7 +731,7 @@ async function handleCreateNotebook() {
  */
 async function handleDeleteActiveNotebook() {
   if (state.notebooks.length <= 1) {
-    alert('Cannot delete the only notebook. You must have at least one active course or notebook.');
+    showToast('Cannot delete the only notebook.', 'warning');
     return;
   }
 
@@ -900,34 +939,19 @@ async function selectNote(noteId, forceReload = false) {
   updateMarkdownPreview();
   renderNoteTags(note.tags || []);
 
-  // Populate Right Panel (Summary, Bullets, Flashcards)
+  // Populate Right Panel (Summary, Key Points, Flashcards, Quiz)
   if (note.summary && note.summary.trim().length > 0) {
-    emptySummaryState.classList.add('hidden');
-    activeSummaryContent.classList.remove('hidden');
-    summaryTextOutput.textContent = note.summary;
-
     const originalWords = note.wordCount || calculateWordCount(note.content);
-    const summaryWords = calculateWordCount(note.summary);
-    if (originalWords > 0) {
-      const savedPercent = Math.max(0, Math.round((1 - (summaryWords / originalWords)) * 100));
-      compressionRatio.textContent = `${savedPercent}% condensed (${summaryWords} words vs ${originalWords} original)`;
-    }
-
-    renderBulletPoints(note.bullets || []);
-    renderFlashcards(note.flashcards || []);
+    renderSummaryOutput(note.summary, originalWords, note.modelTag || '⚡ Generated via Transformers.js (DistilBART)');
+    renderKeyPointsOutput(note.bullets || []);
+    renderFlashcardsOutput(note.flashcards || []);
     renderQuiz(note.quiz || []);
   } else {
     // Show empty states
-    emptySummaryState.classList.remove('hidden');
-    activeSummaryContent.classList.add('hidden');
-    summaryTextOutput.textContent = '';
-
-    emptyBulletsState.classList.remove('hidden');
-    activeBulletsContent.classList.add('hidden');
-    bulletsList.innerHTML = '';
-
+    renderSummaryOutput('', 0);
+    renderKeyPointsOutput([]);
     // Custom flashcards may still exist even without an AI summary
-    renderFlashcards(note.flashcards || []);
+    renderFlashcardsOutput(note.flashcards || []);
 
     emptyQuizState.classList.remove('hidden');
     activeQuizContent.classList.add('hidden');
@@ -1032,83 +1056,589 @@ function calculateWordCount(str) {
 }
 
 // ============================================================================
-// 9. CLIENT-SIDE AI SUMMARIZATION & STUDY TOOLS
+// 9. CLIENT-SIDE AI SUMMARIZATION, STRUCTURED JSON PROMPT & FALLBACK PARSER
 // ============================================================================
 
+const STOPWORDS = new Set([
+  'a', 'an', 'and', 'are', 'as', 'at', 'be', 'by', 'for', 'from', 'has', 'have',
+  'in', 'into', 'is', 'it', 'its', 'of', 'on', 'or', 'that', 'the', 'their',
+  'them', 'there', 'these', 'they', 'this', 'to', 'was', 'were', 'which', 'with'
+]);
+
 /**
- * Triggers the Web Worker summarization routine
+ * Builds a structured JSON prompt requesting three completely distinct outputs:
+ * summary (3-5 sentences), keyPoints (5-7 distinct bullets), and flashcards (4-6 Q&A pairs).
  */
-function triggerSummarization() {
-  const text = notesInput.value.trim();
+function buildStructuredStudyPrompt(notesText, lengthMode = 'medium') {
+  const cleanNotes = String(notesText || '').trim();
+  const sentenceTarget = lengthMode === 'short' ? '3 sentences' : lengthMode === 'detailed' ? '4-5 sentences' : '3-5 sentences';
+  return [
+    'You are an expert study assistant. Analyze the uploaded notes below and return ONLY valid JSON with no markdown fences and no duplicate text across sections:',
+    '{',
+    `  "summary": "One cohesive ${sentenceTarget} overview paragraph synthesizing the big picture.",`,
+    '  "keyPoints": ["5 to 7 distinct, scannable facts, definitions, or formulas that do NOT repeat the summary paragraph"],',
+    '  "flashcards": [{ "question": "Specific active-recall question", "answer": "Concise direct answer" }] // 4 to 6 items',
+    '}',
+    '',
+    'Notes:',
+    cleanNotes
+  ].join('\n');
+}
+
+/**
+ * Normalizes text into significant tokens for similarity/deduplication checks.
+ */
+function normalizeOverlapTokens(text) {
+  return String(text || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter(w => w.length > 2 && !STOPWORDS.has(w));
+}
+
+/**
+ * Computes lexical overlap (containment ratio) between two strings in [0, 1].
+ */
+function computeTextOverlap(textA, textB) {
+  const tokensA = normalizeOverlapTokens(textA);
+  const tokensB = normalizeOverlapTokens(textB);
+  if (tokensA.length === 0 || tokensB.length === 0) return 0;
+
+  const setA = new Set(tokensA);
+  const setB = new Set(tokensB);
+  let shared = 0;
+  setA.forEach(tok => { if (setB.has(tok)) shared++; });
+  return shared / Math.min(setA.size, setB.size);
+}
+
+/**
+ * Splits raw notes into clean candidate statements while stripping metadata/slide markers.
+ */
+function extractCandidateStatements(rawText) {
+  if (!rawText) return [];
+  const lines = String(rawText)
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map(l => l.trim())
+    .filter(Boolean)
+    .filter(l => !/^\[(?:slide|page)[^\]]*\]$/i.test(l))
+    .filter(l => !/^(course|topic|date|author|instructor)\s*:/i.test(l) || l.length > 55)
+    .map(l => l.replace(/^#{1,6}\s+/, '').replace(/^[-*•]\s+/, '').replace(/^\d+[.)]\s+/, '').trim());
+
+  const statements = [];
+  lines.forEach(line => {
+    const parts = line.split(/(?<=[.?!])\s+(?=[A-Z0-9(\["'])/);
+    parts.forEach(part => {
+      const clean = part.replace(/\s+/g, ' ').trim();
+      if (clean.length >= 12) statements.push(clean);
+    });
+  });
+
+  // Deduplicate exact strings preserving order
+  return [...new Set(statements)];
+}
+
+/**
+ * Attempts to parse a structured JSON response from an LLM (supporting ```json fences).
+ */
+function tryParseStructuredStudyJson(rawOutput) {
+  if (!rawOutput || typeof rawOutput !== 'string') return null;
+  let cleaned = rawOutput.trim();
+  cleaned = cleaned.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();
+
+  const firstBrace = cleaned.indexOf('{');
+  const lastBrace = cleaned.lastIndexOf('}');
+  if (firstBrace === -1 || lastBrace <= firstBrace) return null;
+
+  try {
+    const parsed = JSON.parse(cleaned.slice(firstBrace, lastBrace + 1));
+    if (!parsed || typeof parsed !== 'object') return null;
+
+    const summary = typeof parsed.summary === 'string' ? parsed.summary.trim() : '';
+    const keyPoints = Array.isArray(parsed.keyPoints)
+      ? parsed.keyPoints.map(p => String(p || '').trim()).filter(Boolean)
+      : [];
+    const flashcards = Array.isArray(parsed.flashcards)
+      ? parsed.flashcards
+        .filter(c => c && typeof c === 'object' && c.question && c.answer)
+        .map(c => ({ question: String(c.question).trim(), answer: String(c.answer).trim() }))
+      : [];
+
+    if (!summary && keyPoints.length === 0 && flashcards.length === 0) return null;
+    return { summary, keyPoints, flashcards };
+  } catch (_) {
+    return null;
+  }
+}
+
+/**
+ * Cleans LLM prose or synthesizes a cohesive 3-5 sentence overview paragraph.
+ */
+function buildDistinctSummary(llmSummaryText, rawNotesText) {
+  const cleanLlm = String(llmSummaryText || '').replace(/\s+/g, ' ').trim();
+  const llmSentences = cleanLlm
+    ? cleanLlm
+      .split(/(?<=[.?!])\s+/)
+      .map(s => s.trim())
+      .filter(s => s.length > 12 && /[.?!]$/.test(s))
+    : [];
+
+  const chosen = llmSentences.slice(0, 5);
+  const rawCandidates = extractCandidateStatements(rawNotesText);
+
+  // If the model returned < 3 complete sentences (or failed offline), supplement from raw notes
+  if (chosen.length < 3 && rawCandidates.length > 0) {
+    // Prefer high-level overview sentences (first sentence of paragraphs/document + broad framing)
+    for (const cand of rawCandidates) {
+      if (chosen.length >= 4) break;
+      const formatted = /[.?!]$/.test(cand) ? cand : `${cand}.`;
+      const overlaps = chosen.some(existing => computeTextOverlap(existing, formatted) >= 0.6);
+      if (!overlaps) {
+        chosen.push(formatted);
+      }
+    }
+  }
+
+  if (chosen.length === 0 && cleanLlm) {
+    return /[.?!]$/.test(cleanLlm) ? cleanLlm : `${cleanLlm}.`;
+  }
+  if (chosen.length === 0 && rawNotesText.trim()) {
+    const fallback = rawNotesText.trim().replace(/\s+/g, ' ');
+    return /[.?!]$/.test(fallback) ? fallback : `${fallback}.`;
+  }
+
+  return chosen.slice(0, 5).join(' ');
+}
+
+/**
+ * Condenses a raw statement into a crisp, scannable bullet point (fact/definition/formula).
+ */
+function formatScannableKeyPoint(statement) {
+  let text = String(statement || '').replace(/\s+/g, ' ').trim();
+  // Strip introductory filler to differentiate phrasing from summary prose
+  text = text.replace(/^(additionally|furthermore|moreover|in addition|however|specifically|notably|for example|in summary|overall),?\s+/i, '');
+
+  // If very long, trim trailing secondary clause after semicolon or ", which"
+  if (text.length > 155) {
+    const semiIdx = text.indexOf(';');
+    if (semiIdx > 45 && semiIdx < 145) {
+      text = text.slice(0, semiIdx).trim();
+    } else {
+      const whichIdx = text.search(/,\s+(?:which|whereas|while)\s+/i);
+      if (whichIdx > 45 && whichIdx < 145) {
+        text = text.slice(0, whichIdx).trim();
+      }
+    }
+  }
+
+  text = text.charAt(0).toUpperCase() + text.slice(1);
+  return /[.?!)]$/.test(text) ? text : `${text}.`;
+}
+
+/**
+ * Fallback JavaScript parser: extracts 5-7 distinct, scannable bullet points
+ * (facts, definitions, formulas) from raw notes that do NOT repeat the summary.
+ */
+function extractDistinctKeyPoints(rawNotesText, summaryText) {
+  const summarySentences = String(summaryText || '')
+    .split(/(?<=[.?!])\s+/)
+    .map(s => s.trim())
+    .filter(Boolean);
+
+  const rawStatements = extractCandidateStatements(rawNotesText);
+
+  // Also split compound clauses (e.g. semicolon or ", and " or ":") for dense notes
+  const atomicCandidates = [...rawStatements];
+  rawStatements.forEach(stmt => {
+    if (stmt.includes(';')) {
+      stmt.split(';').map(p => p.trim()).filter(p => p.length >= 14).forEach(p => atomicCandidates.push(p));
+    }
+    const colonParts = stmt.match(/^([^:]{3,40}):\s+(.{14,})$/);
+    if (colonParts) {
+      atomicCandidates.push(`${colonParts[1].trim()} — ${colonParts[2].trim()}`);
+    }
+  });
+
+  const uniqueCandidates = [...new Set(atomicCandidates)];
+
+  const scored = uniqueCandidates.map((cand, idx) => {
+    const maxSummaryOverlap = summarySentences.reduce(
+      (max, sSent) => Math.max(max, computeTextOverlap(cand, sSent)),
+      computeTextOverlap(cand, summaryText)
+    );
+
+    let score = 0;
+    // Strong reward for formulas, equations, symbols, and numbers
+    if (/[=≈≠≤≥∑∫→^]|O\([^)]+\)|\d+%|\d+\s*(ms|hz|khz|mb|gb|min|sec|deg|k|v|a|w)\b/i.test(cand)) score += 4;
+    // Reward for explicit definitions, acronyms, and colon-labeled facts
+    if (/\b(is defined as|refers to|means|consists of|known as|stands for)\b|\([A-Z]{2,}\)|—|:\s/.test(cand)) score += 3;
+    // Reward for rules, mechanisms, and causal relationships
+    if (/\b(because|prevents|requires|computes|produces|transforms|converts|without|whereas|unlike)\b/i.test(cand)) score += 2;
+    // Reward scannable length (6 to 26 words)
+    const wc = calculateWordCount(cand);
+    if (wc >= 6 && wc <= 26) score += 2;
+    // Heavy penalty for overlapping with summary sentences
+    if (maxSummaryOverlap >= 0.5) score -= 10;
+    else if (maxSummaryOverlap >= 0.35) score -= 3;
+
+    return { cand, score, maxSummaryOverlap, idx };
+  });
+
+  scored.sort((a, b) => b.score - a.score || a.idx - b.idx);
+
+  const selected = [];
+  // First pass: strictly non-overlapping with summary (< 0.50 overlap) and with each other (< 0.55)
+  for (const item of scored) {
+    if (selected.length >= 7) break;
+    if (item.maxSummaryOverlap >= 0.5) continue;
+    const formatted = formatScannableKeyPoint(item.cand);
+    const dup = selected.some(existing => computeTextOverlap(existing, formatted) >= 0.55);
+    if (!dup) selected.push(formatted);
+  }
+
+  // Second pass if short note yielded < 5 bullets: derive condensed fact tags from remaining clauses
+  if (selected.length < 5) {
+    const extraClauses = String(rawNotesText || '')
+      .split(/[;\n]+|,\s+(?:and|while|whereas|because)\s+|\s+—\s+/i)
+      .map(s => s.replace(/^[-*•#\d.)\s]+/, '').trim())
+      .filter(s => s.length >= 12);
+
+    for (const clause of extraClauses) {
+      if (selected.length >= 5) break;
+      const formatted = formatScannableKeyPoint(clause);
+      const dupSelf = selected.some(existing => computeTextOverlap(existing, formatted) >= 0.65);
+      const exactInSummary = summarySentences.some(s => s.toLowerCase() === formatted.toLowerCase());
+      if (!dupSelf && !exactInSummary) {
+        selected.push(formatted);
+      }
+    }
+  }
+
+  return selected.slice(0, 7);
+}
+
+/**
+ * Extracts a concise Q&A pair from a statement using pattern heuristics so flashcards
+ * are never verbatim copies of the summary or key points.
+ */
+function synthesizeQuestionAnswerFromStatement(stmt, index) {
+  const clean = String(stmt || '').replace(/\s+/g, ' ').replace(/[.]+$/, '').trim();
+  if (!clean) return null;
+
+  // 1. Formula / Equation pattern
+  const formulaMatch = clean.match(/^(.{3,45}?)\s+(?:is|equals|given by|formula|defined as)\s+([A-Za-z0-9_()+\-*/^=<>.,\s]{2,40}=.{1,40})$/i)
+    || clean.match(/^([A-Za-z0-9_()+\-*/^]+\s*=\s*[^,;]{2,45})(?:\s+(?:where|which|for)\s+(.*))?$/i);
+  if (formulaMatch) {
+    const left = formulaMatch[1].trim();
+    const right = (formulaMatch[2] || '').trim();
+    if (left.includes('=')) {
+      return {
+        question: `What does the equation "${left}" represent?`,
+        answer: right ? right.charAt(0).toUpperCase() + right.slice(1) : left
+      };
+    }
+    return {
+      question: `What is the formula for ${left}?`,
+      answer: right
+    };
+  }
+
+  // 2. Acronym / Definition pattern: "Artificial Neural Networks (ANNs) are ..."
+  const acronymMatch = clean.match(/^([A-Z][A-Za-z0-9\s-]{2,45})\s*\(([A-Z]{2,8}s?)\)\s+(?:is|are|refers to|means)\s+(.+)$/i);
+  if (acronymMatch) {
+    const fullName = acronymMatch[1].trim();
+    const acronym = acronymMatch[2].trim();
+    const rest = acronymMatch[3].trim();
+    return {
+      question: `What does ${acronym} stand for, and what is its core definition?`,
+      answer: `${fullName} — ${rest.charAt(0).toLowerCase()}${rest.slice(1)}.`
+    };
+  }
+
+  // 3. Enumeration / Components pattern: "X consist(s) of A, B, and C"
+  const compMatch = clean.match(/^([^.,:;]{3,50}?)\s+(?:consists? of|comprises?|includes?|contains?)\s+(.+)$/i);
+  if (compMatch) {
+    return {
+      question: `What are the key components of ${compMatch[1].trim()}?`,
+      answer: compMatch[2].trim().replace(/^(.)/, c => c.toUpperCase()) + '.'
+    };
+  }
+
+  // 4. Causal / Purpose ("Why") pattern
+  const whyMatch = clean.match(/^([^.,:;]{3,55}?)\s+(?:is|are)\s+(?:crucial|important|essential|used|needed|designed)\s+(?:because|to|for)\s+(.+)$/i)
+    || clean.match(/^(.{8,70}?)\s+because\s+(.+)$/i);
+  if (whyMatch) {
+    return {
+      question: `Why is ${whyMatch[1].trim().replace(/\b(?:is|are)\b.*$/i, '').trim()} necessary?`,
+      answer: whyMatch[2].trim().replace(/^(.)/, c => c.toUpperCase()) + '.'
+    };
+  }
+
+  // 5. Mechanism / Definition pattern: "Subject (is defined as | enables | computes | updates | ...) Predicate"
+  const defMatch = clean.match(/^([^.,:;]{3,55}?)\s+(is defined as|refers to|is a|is an|are|enables|allows|computes|updates|measures|prevents|converts|uses)\s+(.+)$/i);
+  if (defMatch) {
+    const subject = defMatch[1].trim();
+    const verb = defMatch[2].trim().toLowerCase();
+    const predicate = defMatch[3].trim();
+    const question = /^(is |are |refers)/.test(verb)
+      ? `What is ${subject}?`
+      : `What role does ${subject} perform?`;
+    const answer = /^(is defined as|refers to|is a|is an|are)$/.test(verb)
+      ? predicate.replace(/^(.)/, c => c.toUpperCase()) + '.'
+      : `${verb.charAt(0).toUpperCase() + verb.slice(1)} ${predicate}.`;
+    return { question, answer };
+  }
+
+  // 6. General Concept Extraction fallback (split subject/topic vs detail)
+  const words = clean.split(/\s+/);
+  const splitAt = Math.min(4, Math.max(2, Math.floor(words.length / 3)));
+  const topicAnchor = words.slice(0, splitAt).join(' ').replace(/[,:;]+$/, '');
+  const detail = words.slice(splitAt).join(' ');
+  return {
+    question: `How does "${topicAnchor}" relate to this topic (#${index + 1})?`,
+    answer: detail ? detail.charAt(0).toUpperCase() + detail.slice(1) + '.' : clean + '.'
+  };
+}
+
+/**
+ * Fallback JavaScript parser: generates 4-6 distinct Question-and-Answer flashcards
+ * with SM-2 metadata, avoiding verbatim duplication of summary and keyPoints.
+ */
+function generateDistinctFlashcards(rawNotesText, summaryText, keyPoints) {
+  const candidates = extractCandidateStatements(rawNotesText);
+  const pool = candidates.length > 0 ? candidates : (keyPoints || []);
+  const cards = [];
+  const usedAnswers = new Set((keyPoints || []).map(p => p.toLowerCase()));
+
+  // Prioritize statements that are NOT already verbatim keyPoints or summary sentences
+  const sortedPool = [...pool].sort((a, b) => {
+    const aOverlap = computeTextOverlap(a, summaryText);
+    const bOverlap = computeTextOverlap(b, summaryText);
+    return aOverlap - bOverlap;
+  });
+
+  for (let i = 0; i < sortedPool.length && cards.length < 6; i++) {
+    const qa = synthesizeQuestionAnswerFromStatement(sortedPool[i], cards.length);
+    if (!qa || !qa.question || !qa.answer) continue;
+
+    const dupQ = cards.some(c => computeTextOverlap(c.question, qa.question) >= 0.75);
+    const dupA = cards.some(c => computeTextOverlap(c.answer, qa.answer) >= 0.75);
+    if (dupQ || dupA) continue;
+
+    // Ensure answer isn't identical verbatim string to a bullet point
+    if (usedAnswers.has(qa.answer.toLowerCase()) && sortedPool.length > cards.length + 2) {
+      continue;
+    }
+
+    cards.push({
+      id: cards.length + 1,
+      question: qa.question,
+      answer: qa.answer,
+      easeFactor: 2.5,
+      interval: 1,
+      repetitions: 0,
+      nextReviewDate: Date.now(),
+      lastReviewed: null
+    });
+  }
+
+  // Ensure at least 4 cards when source notes contain multiple concepts
+  if (cards.length < 4 && (keyPoints || []).length > 0) {
+    for (let i = 0; i < keyPoints.length && cards.length < 4; i++) {
+      const qa = synthesizeQuestionAnswerFromStatement(keyPoints[i], cards.length);
+      if (!qa) continue;
+      const dupQ = cards.some(c => c.question === qa.question);
+      if (!dupQ) {
+        cards.push({
+          id: cards.length + 1,
+          question: qa.question,
+          answer: qa.answer,
+          easeFactor: 2.5,
+          interval: 1,
+          repetitions: 0,
+          nextReviewDate: Date.now(),
+          lastReviewed: null
+        });
+      }
+    }
+  }
+
+  return cards.slice(0, 6);
+}
+
+/**
+ * Parses structured LLM JSON output if present; otherwise falls back to the
+ * JavaScript extractor so Summary, Key Points, and Flashcards are always distinct.
+ */
+function parseStructuredStudyResponse(rawOutput, rawNotesText) {
+  const parsedJson = tryParseStructuredStudyJson(rawOutput);
+
+  const summary = parsedJson && parsedJson.summary
+    ? buildDistinctSummary(parsedJson.summary, rawNotesText)
+    : buildDistinctSummary(rawOutput, rawNotesText);
+
+  let keyPoints = [];
+  if (parsedJson && parsedJson.keyPoints.length >= 3) {
+    keyPoints = parsedJson.keyPoints
+      .filter(pt => computeTextOverlap(pt, summary) < 0.65)
+      .slice(0, 7);
+  }
+  if (keyPoints.length < 5) {
+    const fallbackPoints = extractDistinctKeyPoints(rawNotesText, summary);
+    fallbackPoints.forEach(pt => {
+      if (keyPoints.length < 7 && !keyPoints.some(existing => computeTextOverlap(existing, pt) >= 0.6)) {
+        keyPoints.push(pt);
+      }
+    });
+  }
+
+  let flashcards = [];
+  if (parsedJson && parsedJson.flashcards.length >= 3) {
+    flashcards = parsedJson.flashcards.slice(0, 6).map((c, idx) => ({
+      id: idx + 1,
+      question: c.question,
+      answer: c.answer,
+      easeFactor: 2.5,
+      interval: 1,
+      repetitions: 0,
+      nextReviewDate: Date.now(),
+      lastReviewed: null
+    }));
+  } else {
+    flashcards = generateDistinctFlashcards(rawNotesText, summary, keyPoints);
+  }
+
+  return {
+    summary,
+    keyPoints: keyPoints.slice(0, 7),
+    flashcards: flashcards.slice(0, 6),
+    usedStructuredJson: Boolean(parsedJson)
+  };
+}
+
+/**
+ * Triggers the AI processing pipeline (automatically on file upload or via manual button).
+ */
+function triggerSummarization(overrideText = null, { autoTriggered = false } = {}) {
+  const text = (typeof overrideText === 'string' ? overrideText : notesInput.value).trim();
   const words = calculateWordCount(text);
 
-  if (words < 15) {
-    alert('Please enter at least 15-20 words of lecture notes so the AI model has enough context to produce a summary.');
-    notesInput.focus();
+  if (words < 3) {
+    if (!autoTriggered) {
+      showToast('Please add some notes first.', 'info');
+      notesInput.focus();
+    }
     return;
   }
 
-  // Token boundary options
-  const lengthMode = summaryLengthSelect.value;
-  let tokenOptions = { maxTokens: 130, minTokens: 40 };
+  // Ensure all three independent output sections are visible immediately
+  if (autoTriggered && tabAllOutputs) {
+    switchTab(tabAllOutputs);
+  }
+
+  // Token boundary options (tuned for cohesive 3-5 sentence overview paragraph)
+  const lengthMode = summaryLengthSelect ? summaryLengthSelect.value : 'medium';
+  let tokenOptions = { maxTokens: 175, minTokens: 70 };
 
   if (lengthMode === 'short') {
-    tokenOptions = { maxTokens: 60, minTokens: 20 };
+    tokenOptions = { maxTokens: 110, minTokens: 50 };
   } else if (lengthMode === 'detailed') {
-    tokenOptions = { maxTokens: 240, minTokens: 80 };
+    tokenOptions = { maxTokens: 230, minTokens: 90 };
   }
+
+  const structuredPrompt = buildStructuredStudyPrompt(text, lengthMode);
 
   state.isSummarizing = true;
   summarizeBtn.disabled = true;
-  summarizeBtnText.textContent = 'Running Local AI...';
+  summarizeBtnText.textContent = 'Generating Study Pack...';
+
+  if (aiGeneratingBanner) {
+    aiGeneratingBanner.classList.remove('hidden');
+    aiGeneratingTitle.textContent = autoTriggered
+      ? 'File Uploaded — Generating Summary, Key Points & Flashcards...'
+      : 'Generating Summary, Key Points & Flashcards...';
+    aiGeneratingSubtitle.textContent = 'Extracting three completely distinct study sections from your notes.';
+  }
+
+  // Show shimmer skeletons in each section
+  {
+    const _summarySkeleton = document.getElementById('summarySkeleton');
+    const _keyPointsSkeleton = document.getElementById('keyPointsSkeleton');
+    const _flashcardsSkeleton = document.getElementById('flashcardsSkeleton');
+    const _emptySummaryState = document.getElementById('emptySummaryState');
+    const _emptyBulletsState = document.getElementById('emptyBulletsState');
+    const _emptyFlashcardsState = document.getElementById('emptyFlashcardsState');
+    const _activeSummaryContent = document.getElementById('activeSummaryContent');
+    const _activeBulletsContent = document.getElementById('activeBulletsContent');
+    const _activeFlashcardsContent = document.getElementById('activeFlashcardsContent');
+
+    if (_summarySkeleton) { _summarySkeleton.classList.remove('hidden'); if (_emptySummaryState) _emptySummaryState.classList.add('hidden'); if (_activeSummaryContent) _activeSummaryContent.classList.add('hidden'); }
+    if (_keyPointsSkeleton) { _keyPointsSkeleton.classList.remove('hidden'); if (_emptyBulletsState) _emptyBulletsState.classList.add('hidden'); if (_activeBulletsContent) _activeBulletsContent.classList.add('hidden'); }
+    if (_flashcardsSkeleton) { _flashcardsSkeleton.classList.remove('hidden'); if (_emptyFlashcardsState) _emptyFlashcardsState.classList.add('hidden'); if (_activeFlashcardsContent) _activeFlashcardsContent.classList.add('hidden'); }
+  }
+
+  if (!aiWorker) {
+    handleGenerationComplete({ summary: '', rawOutput: '', isFallback: true });
+    return;
+  }
 
   aiWorker.postMessage({
     action: 'summarize',
     text: text,
+    prompt: structuredPrompt,
     options: tokenOptions
   });
 }
 
 /**
- * Handles completed summary from Web Worker:
- * 1. Generates Key Bullets
- * 2. Generates 3D Study Flashcards
- * 3. Persists results to active note in IndexedDB
+ * Handles completed LLM / fallback output and renders each section independently into:
+ * #summaryOutput, #keyPointsOutput, and #flashcardsOutput.
  */
-async function handleGenerationComplete(summaryText) {
+async function handleGenerationComplete(payload) {
   state.isSummarizing = false;
   summarizeBtn.disabled = false;
   summarizeBtnText.textContent = 'Summarize Notes';
   summarizeBtn.style.opacity = '1';
   modelProgressContainer.classList.add('hidden');
+  if (aiGeneratingBanner) aiGeneratingBanner.classList.add('hidden');
 
-  if (!summaryText) {
-    summaryText = 'No summary could be generated. Please try providing more lecture notes.';
+  // Hide skeletons
+  {
+    const _summarySkeleton = document.getElementById('summarySkeleton');
+    const _keyPointsSkeleton = document.getElementById('keyPointsSkeleton');
+    const _flashcardsSkeleton = document.getElementById('flashcardsSkeleton');
+    if (_summarySkeleton) _summarySkeleton.classList.add('hidden');
+    if (_keyPointsSkeleton) _keyPointsSkeleton.classList.add('hidden');
+    if (_flashcardsSkeleton) _flashcardsSkeleton.classList.add('hidden');
   }
 
-  // 1. Display Summary
-  emptySummaryState.classList.add('hidden');
-  activeSummaryContent.classList.remove('hidden');
-  summaryTextOutput.textContent = summaryText;
+  const rawOutput = typeof payload === 'string' ? payload : (payload?.rawOutput || payload?.summary || '');
+  const isFallback = Boolean(typeof payload === 'object' && payload?.isFallback);
+  const rawNotesText = notesInput.value || '';
 
-  // Compression statistics
-  const originalWords = calculateWordCount(notesInput.value);
-  const summaryWords = calculateWordCount(summaryText);
-  if (originalWords > 0) {
-    const savedPercent = Math.max(0, Math.round((1 - (summaryWords / originalWords)) * 100));
-    compressionRatio.textContent = `${savedPercent}% condensed (${summaryWords} words vs ${originalWords} original)`;
-  }
+  const structured = parseStructuredStudyResponse(rawOutput, rawNotesText);
+  const summaryText = structured.summary || 'No summary could be generated. Please upload a notes file with readable text.';
+  const bulletPoints = structured.keyPoints;
+  const flashcards = structured.flashcards;
 
-  // 2. Generate and Render Bullets
-  const bulletPoints = extractBulletPoints(summaryText);
-  renderBulletPoints(bulletPoints);
+  const modelLabel = structured.usedStructuredJson
+    ? '⚡ Structured LLM JSON Output'
+    : isFallback
+      ? '⚡ Local Extractive Study Engine'
+      : '⚡ Generated via Transformers.js (DistilBART + Concept Parser)';
 
-  // 3. Generate and Render Flashcards (Concept Recall & Definitions)
-  const flashcards = generateFlashcards(summaryText, bulletPoints);
-  renderFlashcards(flashcards);
+  // 1. Render Summary into dedicated #summaryOutput
+  const originalWords = calculateWordCount(rawNotesText);
+  renderSummaryOutput(summaryText, originalWords, modelLabel);
 
-  // 4. Generate and Render Practice Quiz (Exam Questions: Scenarios, Constraints & Problem-Solving)
-  const quiz = generateQuizQuestions(summaryText, bulletPoints, notesInput.value);
+  // 2. Render Key Points into dedicated #keyPointsOutput
+  renderKeyPointsOutput(bulletPoints);
+
+  // 3. Render Interactive Flashcards into dedicated #flashcardsOutput
+  renderFlashcardsOutput(flashcards);
+
+  // 4. Generate and Render Practice Quiz
+  const quiz = generateQuizQuestions(summaryText, bulletPoints, rawNotesText);
   renderQuiz(quiz);
 
   // 5. Save directly into Active Note in IndexedDB
@@ -1117,110 +1647,151 @@ async function handleGenerationComplete(summaryText) {
     state.activeNote.bullets = bulletPoints;
     state.activeNote.flashcards = flashcards;
     state.activeNote.quiz = quiz;
+    state.activeNote.modelTag = modelLabel;
     state.activeNote.summaryLength = summaryLengthSelect.value;
     state.activeNote.updatedAt = Date.now();
     await dbPut(STORES.NOTES, state.activeNote);
     saveStatusIndicator.textContent = 'Saved in IndexedDB ✓';
+    await rebuildReviewQueue();
+    showToast('Study pack generated! Summary, Key Points & Flashcards ready.', 'success');
   }
 }
 
 /**
- * Splits summary prose into high-yield study bullets
+ * Renders the cohesive overview paragraph directly into #summaryOutput.
  */
-function extractBulletPoints(summaryText) {
-  const sentences = summaryText
-    .split(/(?<=[.?!])\s+/)
-    .map(s => s.trim())
-    .filter(s => s.length > 10);
+function renderSummaryOutput(summaryText, originalWords = 0, modelTagText = '⚡ Generated via Transformers.js (DistilBART)') {
+  if (!summaryText || !summaryText.trim()) {
+    emptySummaryState.classList.remove('hidden');
+    activeSummaryContent.classList.add('hidden');
+    summaryOutput.textContent = '';
+    return;
+  }
 
-  return sentences.length > 0 ? sentences : [summaryText];
+  emptySummaryState.classList.add('hidden');
+  activeSummaryContent.classList.remove('hidden');
+  summaryOutput.textContent = summaryText;
+
+  if (summaryModelTag) {
+    summaryModelTag.textContent = modelTagText;
+  }
+
+  const summaryWords = calculateWordCount(summaryText);
+  if (originalWords > 0) {
+    const savedPercent = Math.max(0, Math.round((1 - (summaryWords / originalWords)) * 100));
+    compressionRatio.textContent = `${savedPercent}% condensed (${summaryWords} words vs ${originalWords} original)`;
+  } else {
+    compressionRatio.textContent = `${summaryWords} words`;
+  }
 }
 
-function renderBulletPoints(bullets) {
+/**
+ * Legacy helper alias retained for compatibility.
+ */
+function extractBulletPoints(summaryText) {
+  return extractDistinctKeyPoints(notesInput?.value || summaryText, summaryText);
+}
+
+/**
+ * Highlights lead terms and formula-like patterns inside a key point bullet.
+ * Input is escaped first; all wraps operate on the escaped string.
+ */
+function highlightBulletText(text) {
+  let escaped = escapeHtml(text);
+  // Highlight multi-word lead terms preceding a definition marker
+  escaped = escaped.replace(/\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+)+)(?=\s*[:—]|\s+is\s|\s+are\s|\s+–)/g, '<span class="bullet-lead">$1</span>');
+  // Wrap formula-like patterns
+  escaped = escaped.replace(/\b([A-Za-z_]\([^)]{1,20}\)\s*=\s*[^\s,;]{1,30}|O\([^)]+\)|\d+(?:\.\d+)?%|\d+(?:\.\d+)?\s*(?:ms|Hz|kHz|MB|GB|KB))\b/gi, '<span class="formula-pill">$1</span>');
+  return escaped;
+}
+
+/**
+ * Renders 5-7 distinct bullet takeaways directly into #keyPointsOutput.
+ */
+function renderKeyPointsOutput(bullets) {
+  if (keyPointsCountBadge) {
+    keyPointsCountBadge.textContent = bullets ? bullets.length : 0;
+  }
+
   if (!bullets || bullets.length === 0) {
     emptyBulletsState.classList.remove('hidden');
     activeBulletsContent.classList.add('hidden');
-    bulletsList.innerHTML = '';
+    keyPointsOutput.innerHTML = '';
     return;
   }
 
   emptyBulletsState.classList.add('hidden');
   activeBulletsContent.classList.remove('hidden');
-  bulletsList.innerHTML = '';
+  keyPointsOutput.innerHTML = '';
 
   bullets.forEach((point, index) => {
     const li = document.createElement('li');
     li.className = 'study-bullet-item';
     li.innerHTML = `
       <span class="bullet-number">${index + 1}</span>
-      <div class="bullet-text">${escapeHtml(point)}</div>
+      <div class="bullet-text">${highlightBulletText(point)}</div>
     `;
-    bulletsList.appendChild(li);
+    keyPointsOutput.appendChild(li);
   });
+}
+
+function renderBulletPoints(bullets) {
+  renderKeyPointsOutput(bullets);
 }
 
 /**
- * Transforms summary points into active-recall concept drill flashcards.
- * Focuses strictly on core vocabulary, definitions, and high-yield memory anchors.
+ * Legacy helper alias retained for compatibility.
  */
 function generateFlashcards(summaryText, bullets) {
-  const cards = [];
-
-  bullets.forEach((sentence, index) => {
-    let prompt = '';
-    let answer = sentence.trim();
-
-    // Active-recall heuristic parsing for flashcard drill
-    const defMatch = sentence.match(/^([^.,:;]+?)\s+(is defined as|refers to|is a|is an|enables|helps|acts as|consists of)\s+(.*)/i);
-    const purposeMatch = sentence.match(/^([^.,:;]+?)\s+(is used to|is designed to|serves to|functions to|aims to|empowers)\s+(.*)/i);
-
-    if (defMatch) {
-      const subject = defMatch[1].trim();
-      prompt = `Concept Drill: ${subject}`;
-      answer = `${subject} ${defMatch[2]} ${defMatch[3].trim()}`;
-    } else if (purposeMatch) {
-      const subject = purposeMatch[1].trim();
-      prompt = `Core Function: ${subject}`;
-      answer = `${subject} ${purposeMatch[2]} ${purposeMatch[3].trim()}`;
-    } else if (sentence.toLowerCase().includes('because') || sentence.toLowerCase().includes('due to')) {
-      prompt = `Causal Factor: Takeaway #${index + 1}`;
-      answer = sentence;
-    } else {
-      prompt = `Key Concept Recall #${index + 1}`;
-      answer = sentence;
-    }
-
-    cards.push({
-      id: index + 1,
-      question: prompt,
-      answer: answer,
-      // SM-2 spaced repetition fields (Feature 1)
-      easeFactor: 2.5,
-      interval: 1,
-      repetitions: 0,
-      nextReviewDate: Date.now(),
-      lastReviewed: null
-    });
-  });
-
-  return cards;
+  return generateDistinctFlashcards(notesInput?.value || '', summaryText, bullets);
 }
 
-function renderFlashcards(cards) {
+/**
+ * Detects the category of a flashcard for the category pill.
+ */
+function detectCardCategory(card) {
+  const combined = (card.question || '') + ' ' + (card.answer || '');
+  if (/formula|equation|f\(|=\s*[A-Za-z0-9]|∑|∫|\(x\)|derivative|integral|algorithm/i.test(combined)) return { label: 'Formula', cls: 'pill-formula' };
+  if (/what is|define|definition|refers to|stand for|means/i.test(card.question)) return { label: 'Definition', cls: 'pill-definition' };
+  if (/why|reason|purpose|benefit|important|advantage/i.test(card.question)) return { label: 'Why', cls: 'pill-why' };
+  return { label: 'Process', cls: 'pill-process' };
+}
+
+/**
+ * Renders 4-6 interactive flip cards directly into #flashcardsOutput.
+ */
+function renderFlashcardsOutput(cards) {
   flashcardCountBadge.textContent = cards ? cards.length : 0;
 
   if (!cards || cards.length === 0) {
     emptyFlashcardsState.classList.remove('hidden');
     activeFlashcardsContent.classList.add('hidden');
-    flashcardsGrid.innerHTML = '';
+    flashcardsOutput.innerHTML = '';
     return;
   }
 
   emptyFlashcardsState.classList.add('hidden');
   activeFlashcardsContent.classList.remove('hidden');
-  flashcardsGrid.innerHTML = '';
+
+  // Add/update progress row
+  let progressRow = activeFlashcardsContent.querySelector('.flashcards-progress-row');
+  if (!progressRow) {
+    progressRow = document.createElement('div');
+    progressRow.className = 'flashcards-progress-row';
+    progressRow.innerHTML = `<span id="fcFlippedCount">0 / ${cards.length} flipped</span><div class="flashcards-progress-bar"><div class="flashcards-progress-fill" id="fcProgressFill" style="width:0%"></div></div>`;
+    activeFlashcardsContent.insertBefore(progressRow, flashcardsOutput);
+  } else {
+    const countEl = progressRow.querySelector('#fcFlippedCount');
+    const fillEl = progressRow.querySelector('#fcProgressFill');
+    if (countEl) countEl.textContent = `0 / ${cards.length} flipped`;
+    if (fillEl) fillEl.style.width = '0%';
+  }
+  let flippedCount = 0;
+
+  flashcardsOutput.innerHTML = '';
 
   cards.forEach((card, index) => {
+    const cat = detectCardCategory(card);
     const cardEl = document.createElement('div');
     cardEl.className = 'flashcard';
     cardEl.setAttribute('role', 'button');
@@ -1232,7 +1803,10 @@ function renderFlashcards(cards) {
         <!-- Front Side: Question / Prompt -->
         <div class="flashcard-face flashcard-front">
           <div class="card-header-tag">
-            <span>Card ${index + 1}</span>
+            <div style="display:flex;align-items:center;gap:0.4rem;">
+              <span class="card-category-pill ${cat.cls}">${cat.label}</span>
+              <span>Card ${index + 1}</span>
+            </div>
             <div class="card-header-actions">
               <button type="button" class="card-action-btn edit" data-action="edit" title="Edit flashcard" aria-label="Edit flashcard">✎</button>
               <button type="button" class="card-action-btn delete" data-action="delete" title="Delete flashcard" aria-label="Delete flashcard">🗑</button>
@@ -1270,9 +1844,19 @@ function renderFlashcards(cards) {
       });
     });
 
-    // Click to flip
+    // Click to flip — with progress tracking
     cardEl.addEventListener('click', () => {
+      const wasFlipped = cardEl.classList.contains('is-flipped');
       cardEl.classList.toggle('is-flipped');
+      if (!wasFlipped) {
+        flippedCount++;
+      } else {
+        flippedCount = Math.max(0, flippedCount - 1);
+      }
+      const countEl = activeFlashcardsContent.querySelector('#fcFlippedCount');
+      const fillEl = activeFlashcardsContent.querySelector('#fcProgressFill');
+      if (countEl) countEl.textContent = `${flippedCount} / ${cards.length} flipped`;
+      if (fillEl) fillEl.style.width = `${(flippedCount / cards.length) * 100}%`;
     });
 
     // Keyboard support (Space/Enter)
@@ -1284,8 +1868,12 @@ function renderFlashcards(cards) {
       }
     });
 
-    flashcardsGrid.appendChild(cardEl);
+    flashcardsOutput.appendChild(cardEl);
   });
+}
+
+function renderFlashcards(cards) {
+  renderFlashcardsOutput(cards);
 }
 
 // ============================================================================
@@ -1329,7 +1917,7 @@ async function saveFlashcardFromModal() {
   const question = fcEditQuestion.value.trim();
   const answer = fcEditAnswer.value.trim();
   if (!question || !answer) {
-    alert('Please fill in both the Front (Question) and Back (Answer) fields.');
+    showToast('Please fill in both question and answer fields.', 'warning');
     return;
   }
 
@@ -1432,7 +2020,7 @@ function formatFlashcardsAsAnkiTsv(cards, tags = []) {
  */
 function exportFlashcardsDeck(format) {
   if (!state.activeNote || !state.activeNote.flashcards || state.activeNote.flashcards.length === 0) {
-    alert('No flashcards available to export. Generate or add flashcards first.');
+    showToast('No flashcards to export yet.', 'info');
     return;
   }
 
@@ -1458,7 +2046,7 @@ function exportFlashcardsDeck(format) {
 
 function toggleFlipAllCards() {
   state.allFlippedState = !state.allFlippedState;
-  const cards = flashcardsGrid.querySelectorAll('.flashcard');
+  const cards = flashcardsOutput.querySelectorAll('.flashcard');
   cards.forEach(card => {
     if (state.allFlippedState) {
       card.classList.add('is-flipped');
@@ -1711,7 +2299,7 @@ async function exportWorkspaceBackup() {
     URL.revokeObjectURL(url);
   } catch (err) {
     console.error('Backup export failed:', err);
-    alert('Failed to export workspace backup.');
+    showToast('Failed to export workspace backup.', 'error');
   }
 }
 
@@ -1727,7 +2315,7 @@ async function handleRestoreFile(event) {
     const data = JSON.parse(text);
 
     if (!data.notebooks || !data.notes) {
-      alert('Invalid backup file. Missing notebooks or notes data.');
+      showToast('Invalid backup file format.', 'error');
       return;
     }
 
@@ -1739,12 +2327,12 @@ async function handleRestoreFile(event) {
         await dbPut(STORES.NOTES, note);
       }
 
-      alert('Workspace successfully restored from backup! ✓');
+      showToast('Workspace successfully restored from backup! ✓', 'success');
       await reloadNotebooksList();
     }
   } catch (err) {
     console.error('Restore failed:', err);
-    alert('Failed to read or restore backup file: ' + err.message);
+    showToast('Failed to restore backup: ' + err.message, 'error');
   } finally {
     event.target.value = ''; // Reset input
   }
@@ -1782,7 +2370,9 @@ function closeNotebookModal() {
 }
 
 function switchTab(clickedBtn) {
+  if (!clickedBtn) return;
   const targetId = clickedBtn.getAttribute('data-tab');
+  const filterMode = clickedBtn.getAttribute('data-filter');
 
   tabBtns.forEach(btn => {
     btn.classList.remove('active');
@@ -1800,17 +2390,26 @@ function switchTab(clickedBtn) {
   if (targetPane) {
     targetPane.classList.add('active');
   }
+
+  // Filter independent sections inside studyOutputsView when switching between All / Summary / Key Points / Flashcards
+  if (targetId === 'studyOutputsView' && summarySection && keyPointsSection && flashcardsSection) {
+    const showAll = !filterMode || filterMode === 'all';
+    summarySection.classList.toggle('hidden', !showAll && filterMode !== 'summary');
+    keyPointsSection.classList.toggle('hidden', !showAll && filterMode !== 'keyPoints');
+    flashcardsSection.classList.toggle('hidden', !showAll && filterMode !== 'flashcards');
+  }
 }
 
 async function copySummaryToClipboard() {
-  const summaryText = summaryTextOutput.textContent;
+  const summaryText = summaryOutput.textContent;
   if (!summaryText) {
-    alert('No summary available to copy.');
+    showToast('No summary to copy yet.', 'info');
     return;
   }
 
   try {
     await navigator.clipboard.writeText(summaryText);
+    showToast('Summary copied to clipboard!', 'success');
     copyBtnText.textContent = 'Copied! ✓';
     copySummaryBtn.classList.add('btn-primary');
     copySummaryBtn.classList.remove('btn-secondary');
@@ -1822,7 +2421,7 @@ async function copySummaryToClipboard() {
     }, 2000);
   } catch (err) {
     console.error('Failed to copy text:', err);
-    alert('Failed to copy to clipboard.');
+    showToast('Failed to copy to clipboard.', 'error');
   }
 }
 
@@ -1830,7 +2429,7 @@ function exportCurrentNoteAsMarkdown() {
   if (!state.activeNote) return;
 
   const title = state.activeNote.title || 'Lecture Note';
-  const summary = summaryTextOutput.textContent;
+  const summary = summaryOutput.textContent;
   const content = notesInput.value;
   const date = new Date().toLocaleDateString();
 
@@ -1904,6 +2503,35 @@ function escapeHtml(str) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#039;');
+}
+
+// ============================================================================
+// TOAST NOTIFICATION SYSTEM (Feature 4)
+// ============================================================================
+function showToast(message, type = 'info', duration = 3500) {
+  const container = document.getElementById('toastContainer');
+  if (!container) return;
+
+  const icons = { success: '✅', error: '❌', info: 'ℹ️', warning: '⚠️' };
+  const toast = document.createElement('div');
+  toast.className = `toast toast-${type}`;
+  toast.innerHTML = `
+    <span class="toast-icon">${icons[type] || 'ℹ️'}</span>
+    <span class="toast-body">${escapeHtml(message)}</span>
+    <button class="toast-close" aria-label="Dismiss notification">✕</button>
+  `;
+
+  const dismiss = () => {
+    toast.classList.add('toast-out');
+    toast.addEventListener('animationend', () => toast.remove(), { once: true });
+  };
+
+  toast.querySelector('.toast-close').addEventListener('click', dismiss);
+  container.appendChild(toast);
+
+  if (duration > 0) {
+    setTimeout(dismiss, duration);
+  }
 }
 
 // ============================================================================
@@ -2228,15 +2856,31 @@ async function transcribeAudioWithWhisper(blobOrFile, label = 'lecture audio') {
 }
 
 /**
+ * Reads a plain-text/Markdown file immediately using file.text() with FileReader fallback.
+ */
+function readTextFileImmediate(file) {
+  if (typeof file.text === 'function') {
+    return file.text();
+  }
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(reader.error || new Error('Failed to read file.'));
+    reader.readAsText(file);
+  });
+}
+
+/**
  * Extracts text from PDF (including scanned OCR), DOCX, PPTX, images (OCR),
- * audio recordings (Whisper), or plain/Markdown files 100% locally in browser.
+ * audio recordings (Whisper), or plain/Markdown files 100% locally in browser,
+ * then automatically triggers LLM generation of Summary, Key Points & Flashcards.
  */
 async function handleDocumentFile(file) {
   if (!file) return;
 
   const docType = detectDocumentType(file);
   if (docType === 'unsupported') {
-    alert('Unsupported file type. Please upload PDF, DOCX, PPTX, TXT, MD, image (OCR), or audio (.mp3, .wav, .webm, .m4a, .ogg).');
+    showToast('Unsupported file type. Please upload PDF, DOCX, PPTX, TXT, MD, image, or audio.', 'error');
     return;
   }
 
@@ -2256,34 +2900,44 @@ async function handleDocumentFile(file) {
       extractedText = await transcribeAudioWithWhisper(file, file.name);
     } else {
       pdfParseStatusText.textContent = `Reading ${file.name}...`;
-      extractedText = await file.text();
+      extractedText = await readTextFileImmediate(file);
     }
 
     pdfParseProgressBanner.classList.add('hidden');
 
     if (!extractedText.trim()) {
-      alert('No readable text could be extracted from this document.');
+      showToast('No readable text could be extracted from this document.', 'warning');
       return;
     }
 
-    // Auto-populate note title from file name if currently untitled
+    // Auto-populate note title from uploaded file name
     const rawName = file.name.replace(/\.[^/.]+$/, '').replace(/[_-]/g, ' ');
     const formattedTitle = rawName.charAt(0).toUpperCase() + rawName.slice(1);
+    noteTitleInput.value = formattedTitle;
 
-    if (!noteTitleInput.value.trim() || noteTitleInput.value.trim() === 'Untitled Lecture Note') {
-      noteTitleInput.value = formattedTitle;
-    }
-
-    // Load extracted text into active note
+    // Load extracted text into active note and save immediately
     notesInput.value = extractedText;
     handleNoteInput();
     notesInput.scrollTop = 0;
+    await flushActiveNoteSave();
 
-    console.log(`[StudyBrain AI] Successfully extracted ${calculateWordCount(extractedText)} words from ${file.name} (${docType}).`);
+    console.log(`[StudyBrain AI] Extracted ${calculateWordCount(extractedText)} words from ${file.name} (${docType}). Auto-generating study pack...`);
+
+    // Collapse upload zone into chip after successful upload
+    if (quickUploadZone) {
+      quickUploadZone.classList.add('has-file');
+      const titleEl = document.getElementById('quickUploadTitle');
+      const subtitleEl = document.getElementById('quickUploadSubtitle');
+      if (titleEl) titleEl.textContent = `📄 ${file.name}`;
+      if (subtitleEl) subtitleEl.textContent = '';
+    }
+
+    // Single-action workflow: automatically trigger AI generation right after upload!
+    triggerSummarization(extractedText, { autoTriggered: true });
   } catch (err) {
     console.error('Document extraction failed:', err);
     pdfParseProgressBanner.classList.add('hidden');
-    alert('Error extracting text from document: ' + err.message);
+    showToast('Error extracting: ' + err.message, 'error');
   }
 }
 
@@ -2638,7 +3292,7 @@ function appendTranscriptToNotes(transcript) {
 
 async function startAudioRecording() {
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    alert('Microphone recording is not supported in this browser or requires localhost/HTTPS.');
+    showToast('Microphone not supported or requires HTTPS.', 'error');
     return;
   }
 
@@ -2699,7 +3353,7 @@ async function startAudioRecording() {
     }, 500);
   } catch (err) {
     console.error('Microphone access error:', err);
-    alert('Could not access microphone: ' + err.message);
+    showToast('Microphone access denied: ' + err.message, 'error');
   }
 }
 
@@ -2750,11 +3404,11 @@ async function stopAudioRecording() {
       if (whisperText) {
         appendTranscriptToNotes(whisperText);
       } else {
-        alert('No speech was detected in the recording.');
+        showToast('No speech detected in recording.', 'info');
       }
     } catch (err) {
       pdfParseProgressBanner.classList.add('hidden');
-      alert('Audio transcription failed: ' + err.message);
+      showToast('Audio transcription failed: ' + err.message, 'error');
     }
   }
 }
@@ -2771,8 +3425,35 @@ function toggleAudioRecording() {
 // 13. EVENT LISTENERS INITIALIZATION
 // ============================================================================
 function initEventListeners() {
-  // Document / PDF Upload button & file input
+  // Document / Notes Upload button, quick upload zone & file input ('change' auto-triggers AI)
   uploadPdfBtn.addEventListener('click', () => pdfFileInput.click());
+  if (quickUploadZone) {
+    quickUploadZone.addEventListener('click', () => pdfFileInput.click());
+    quickUploadZone.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        pdfFileInput.click();
+      }
+    });
+    quickUploadZone.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      quickUploadZone.classList.add('is-dragover');
+    });
+    quickUploadZone.addEventListener('dragleave', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      quickUploadZone.classList.remove('is-dragover');
+    });
+    quickUploadZone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      quickUploadZone.classList.remove('is-dragover');
+      if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]) {
+        handleDocumentFile(e.dataTransfer.files[0]);
+      }
+    });
+  }
   pdfFileInput.addEventListener('change', (e) => {
     if (e.target.files && e.target.files[0]) {
       handleDocumentFile(e.target.files[0]);
@@ -2892,6 +3573,14 @@ function initEventListeners() {
       await flushActiveNoteSave();
       await selectNote(state.activeNote.id, true);
       await rebuildReviewQueue();
+      // Reset upload zone
+      if (quickUploadZone) {
+        quickUploadZone.classList.remove('has-file');
+        const titleEl = document.getElementById('quickUploadTitle');
+        const subtitleEl = document.getElementById('quickUploadSubtitle');
+        if (titleEl) titleEl.textContent = 'Drop or Upload Your Notes File';
+        if (subtitleEl) subtitleEl.textContent = 'Instant zero-click generation of Summary, Key Points & Flashcards';
+      }
     }
   });
 
@@ -2913,8 +3602,8 @@ Modern advancements have enabled edge AI, allowing neural models to execute dire
     handleNoteInput();
   });
 
-  // Summarize Action
-  summarizeBtn.addEventListener('click', triggerSummarization);
+  // Summarize Action (optional manual re-run if user edits notes directly)
+  summarizeBtn.addEventListener('click', () => triggerSummarization());
 
   // Tabs
   tabBtns.forEach(btn => {
@@ -3007,6 +3696,39 @@ Modern advancements have enabled edge AI, allowing neural models to execute dire
   exportWorkspaceBtn.addEventListener('click', exportWorkspaceBackup);
   importWorkspaceBtn.addEventListener('click', () => restoreFileInput.click());
   restoreFileInput.addEventListener('change', handleRestoreFile);
+
+  // ---- More Tools dropdown toggle (Feature 1) ----
+  const moreToolsBtnEl = document.getElementById('moreToolsBtn');
+  const moreToolsMenuEl = document.getElementById('moreToolsMenu');
+  if (moreToolsBtnEl && moreToolsMenuEl) {
+    moreToolsBtnEl.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const isOpen = !moreToolsMenuEl.classList.contains('hidden');
+      moreToolsMenuEl.classList.toggle('hidden');
+      moreToolsBtnEl.setAttribute('aria-expanded', String(!isOpen));
+    });
+    document.addEventListener('click', (e) => {
+      if (!moreToolsBtnEl.contains(e.target)) {
+        moreToolsMenuEl.classList.add('hidden');
+        moreToolsBtnEl.setAttribute('aria-expanded', 'false');
+      }
+    });
+  }
+
+  // ---- Focus Study View toggle (Feature 1) ----
+  const focusStudyBtnEl = document.getElementById('focusStudyBtn');
+  const focusStudyBtnTextEl = document.getElementById('focusStudyBtnText');
+  const panelLeftEl = document.querySelector('.panel-left');
+  const studyWorkspaceEl = document.getElementById('studyWorkspace');
+  if (focusStudyBtnEl && panelLeftEl && studyWorkspaceEl) {
+    focusStudyBtnEl.addEventListener('click', () => {
+      const isFocused = studyWorkspaceEl.classList.toggle('focus-study-mode');
+      if (focusStudyBtnTextEl) {
+        focusStudyBtnTextEl.textContent = isFocused ? 'Exit Focus' : 'Focus View';
+      }
+      focusStudyBtnEl.title = isFocused ? 'Exit Focus Study View' : 'Toggle full-width Focus Study View';
+    });
+  }
 }
 
 // ============================================================================
@@ -3521,7 +4243,7 @@ function initPomodoro() {
 /** Open the flashcard review modal with current note's cards */
 function openFcReviewModal() {
   if (!state.activeNote || !state.activeNote.flashcards || state.activeNote.flashcards.length === 0) {
-    alert('No flashcards available for this note yet. Generate a summary first.');
+    showToast('No flashcards available yet. Generate a summary first.', 'info');
     return;
   }
 

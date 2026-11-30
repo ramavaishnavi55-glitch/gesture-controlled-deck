@@ -56,7 +56,7 @@
           <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
           <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
         </svg>
-        <span id="offlineStatusLabel">100% Offline &amp; Private (Runs Locally)</span>
+        <span id="offlineStatusLabel">100% Local &amp; Private</span>
       </div>
 
       <button id="pwaInstallBtn" class="btn btn-secondary btn-sm pwa-install-btn hidden" title="Install StudyBrain AI as an offline app">
@@ -207,7 +207,7 @@
     <!-- ========================================================
          MAIN STUDY WORKSPACE (SPLIT SCREEN LAYOUT)
          ======================================================== -->
-    <main class="study-workspace">
+    <main id="studyWorkspace" class="study-workspace">
 
       <!-- LEFT PANEL: RAW LECTURE NOTES & TITLE & INPUT CONTROLS -->
       <section class="panel panel-left" aria-labelledby="inputPanelTitle">
@@ -227,27 +227,59 @@
           </div>
 
           <div class="panel-actions">
-            <button id="uploadPdfBtn" class="btn btn-secondary btn-sm" title="Upload or drop PDF, DOCX, PPTX, TXT, MD, Image (OCR), or Audio">
+            <button id="uploadPdfBtn" class="btn btn-primary btn-sm" title="Upload a notes file (PDF, DOCX, PPTX, TXT, MD, Image, or Audio) to auto-generate Summary, Key Points & Flashcards">
               <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2" fill="none"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="12" y1="18" x2="12" y2="12"></line><line x1="9" y1="15" x2="12" y2="12"></line><line x1="15" y1="15" x2="12" y2="12"></line></svg>
-              Import Doc / OCR
+              Upload Notes File
             </button>
             <input type="file" id="pdfFileInput" accept=".pdf,.docx,.pptx,.txt,.md,.markdown,.png,.jpg,.jpeg,.webp,.bmp,.gif,.mp3,.wav,.m4a,.ogg,.webm,.flac" style="display: none;" />
-            <button id="recordAudioBtn" class="btn btn-secondary btn-sm" title="Record live lecture audio & transcribe to notes">
-              <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2" fill="none"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2"></path><line x1="12" y1="19" x2="12" y2="23"></line><line x1="8" y1="23" x2="16" y2="23"></line></svg>
-              <span id="recordAudioBtnText">Record Audio</span>
-            </button>
-            <button id="loadSampleBtn" class="btn btn-secondary btn-sm" title="Paste a pre-made college lecture on Neural Networks & AI">
-              <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2" fill="none"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg>
-              Load Sample
-            </button>
-            <button id="openTemplatesBtn" class="btn btn-secondary btn-sm" title="Insert a structured note template">
-              <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2" fill="none"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="21" x2="9" y2="9"/></svg>
-              Templates
-            </button>
-            <button id="clearNotesBtn" class="btn btn-ghost btn-sm" title="Clear active note text">
-              <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2" fill="none"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
-              Clear
-            </button>
+
+            <!-- Collapsible Secondary Tools Menu (keeps workspace clean) -->
+            <div class="more-tools-dropdown" id="moreToolsDropdown">
+              <button id="moreToolsBtn" class="btn btn-secondary btn-sm" type="button" aria-haspopup="true" aria-expanded="false" title="More note tools (Audio, Sample, Templates, Clear)">
+                <span>⋯ Tools</span>
+              </button>
+              <div id="moreToolsMenu" class="more-tools-menu hidden" role="menu">
+                <button id="recordAudioBtn" class="more-tools-item" type="button" role="menuitem" title="Record live lecture audio & transcribe to notes">
+                  <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2" fill="none"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2"></path><line x1="12" y1="19" x2="12" y2="23"></line><line x1="8" y1="23" x2="16" y2="23"></line></svg>
+                  <span id="recordAudioBtnText">Record Audio</span>
+                </button>
+                <button id="loadSampleBtn" class="more-tools-item" type="button" role="menuitem" title="Paste a pre-made college lecture on Neural Networks & AI">
+                  <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2" fill="none"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg>
+                  <span>Load Sample Lecture</span>
+                </button>
+                <button id="openTemplatesBtn" class="more-tools-item" type="button" role="menuitem" title="Insert a structured note template">
+                  <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2" fill="none"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="21" x2="9" y2="9"/></svg>
+                  <span>Note Templates</span>
+                </button>
+                <div class="more-tools-divider"></div>
+                <button id="clearNotesBtn" class="more-tools-item more-tools-danger" type="button" role="menuitem" title="Clear active note text">
+                  <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2" fill="none"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
+                  <span>Clear Note</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Hero One-Step Drag & Drop File Upload Card -->
+        <div id="quickUploadZone" class="quick-upload-zone" role="button" tabindex="0" aria-label="Upload notes file to automatically generate summary, key points, and flashcards">
+          <div class="quick-upload-main">
+            <div class="quick-upload-icon">
+              <svg viewBox="0 0 24 24" width="22" height="22" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
+            </div>
+            <div class="quick-upload-copy">
+              <strong id="quickUploadTitle">Drop or Upload Your Notes File</strong>
+              <span id="quickUploadSubtitle">Instant zero-click generation of Summary, Key Points &amp; Flashcards</span>
+            </div>
+            <span class="quick-upload-cta">Choose File</span>
+          </div>
+          <div class="quick-upload-formats" aria-hidden="true">
+            <span class="format-pill">PDF</span>
+            <span class="format-pill">DOCX</span>
+            <span class="format-pill">PPTX</span>
+            <span class="format-pill">MD / TXT</span>
+            <span class="format-pill">Image OCR</span>
+            <span class="format-pill">Audio</span>
           </div>
         </div>
 
@@ -310,7 +342,7 @@
         <div class="textarea-container" id="textareaContainer">
           <textarea
             id="notesInput"
-            placeholder="Type Markdown, record audio, or drag-and-drop PDF, DOCX, PPTX, TXT, MD, audio, or images (OCR)..."
+            placeholder="Upload a notes file above to auto-generate Summary, Key Points & Flashcards — or paste/type Markdown notes here..."
             spellcheck="true"
           ></textarea>
           <div id="markdownPreviewPane" class="markdown-preview hidden" aria-label="Markdown Live Preview"></div>
@@ -357,22 +389,27 @@
         </div>
       </section>
 
-      <!-- RIGHT PANEL: AI SUMMARY, BULLET POINTS & FLASHCARDS -->
+      <!-- RIGHT PANEL: AI SUMMARY, KEY POINTS & FLASHCARDS -->
       <section class="panel panel-right" aria-labelledby="outputPanelTitle">
         <div class="panel-header">
           <!-- Interactive Output Tabs -->
           <nav class="output-tabs" role="tablist" aria-label="Summary Views">
-            <button id="tabSummary" class="tab-btn active" role="tab" aria-selected="true" data-tab="summaryView">
+            <button id="tabAllOutputs" class="tab-btn active" role="tab" aria-selected="true" data-tab="studyOutputsView" data-filter="all">
+              <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="14" y="14" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect></svg>
+              All Outputs
+            </button>
+            <button id="tabSummary" class="tab-btn" role="tab" aria-selected="false" data-tab="studyOutputsView" data-filter="summary">
               <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>
               AI Summary
             </button>
-            <button id="tabBullets" class="tab-btn" role="tab" aria-selected="false" data-tab="bulletsView">
+            <button id="tabBullets" class="tab-btn" role="tab" aria-selected="false" data-tab="studyOutputsView" data-filter="keyPoints">
               <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none"><line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line><line x1="3" y1="6" x2="3.01" y2="6"></line><line x1="3" y1="12" x2="3.01" y2="12"></line><line x1="3" y1="18" x2="3.01" y2="18"></line></svg>
-              Key Bullets
+              Key Points
+              <span id="keyPointsCountBadge" class="badge-mini">0</span>
             </button>
-            <button id="tabFlashcards" class="tab-btn" role="tab" aria-selected="false" data-tab="flashcardsView">
+            <button id="tabFlashcards" class="tab-btn" role="tab" aria-selected="false" data-tab="studyOutputsView" data-filter="flashcards">
               <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none"><rect x="2" y="7" width="20" height="14" rx="2" ry="2"></rect><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"></path></svg>
-              Study Flashcards
+              Flashcards
               <span id="flashcardCountBadge" class="badge-mini">0</span>
             </button>
             <button id="tabQuiz" class="tab-btn" role="tab" aria-selected="false" data-tab="quizView">
@@ -388,6 +425,10 @@
           </nav>
 
           <div class="panel-actions">
+            <button id="focusStudyBtn" class="btn btn-secondary btn-sm" type="button" title="Toggle full-width Focus Study View (hide raw notes editor)">
+              <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2" fill="none"><polyline points="15 3 21 3 21 9"></polyline><polyline points="9 21 3 21 3 15"></polyline><line x1="21" y1="3" x2="14" y2="10"></line><line x1="3" y1="21" x2="10" y2="14"></line></svg>
+              <span id="focusStudyBtnText">Focus View</span>
+            </button>
             <button id="copySummaryBtn" class="btn btn-secondary btn-sm" title="Copy current summary to clipboard">
               <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2" fill="none"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
               <span id="copyBtnText">Copy</span>
@@ -402,63 +443,120 @@
         <!-- Tab Content Area -->
         <div class="panel-content-area">
 
-          <!-- TAB 1: AI SUMMARY VIEW -->
-          <div id="summaryView" class="tab-pane active" role="tabpanel">
-            <div id="emptySummaryState" class="empty-state">
-              <div class="empty-state-icon">🤖</div>
-              <h3>No Summary Generated Yet</h3>
-              <p>Type or paste your notes on the left and click <strong>"Summarize Notes"</strong> to run our private on-device AI model.</p>
-            </div>
-
-            <div id="activeSummaryContent" class="summary-result hidden">
-              <div class="summary-meta-bar">
-                <span class="meta-tag">⚡ Generated via Transformers.js (DistilBART)</span>
-                <span id="compressionRatio" class="meta-tag meta-success">60% condensed</span>
-              </div>
-              <div id="summaryTextOutput" class="summary-prose"></div>
+          <!-- AI Generation Status Banner (Shown during auto-upload processing) -->
+          <div id="aiGeneratingBanner" class="ai-generating-banner hidden">
+            <div class="spinner-small"></div>
+            <div>
+              <strong id="aiGeneratingTitle">Generating Distinct Study Pack...</strong>
+              <p id="aiGeneratingSubtitle">Extracting overview summary, distinct key points, and interactive Q&amp;A flashcards.</p>
             </div>
           </div>
 
-          <!-- TAB 2: KEY BULLET POINTS VIEW -->
-          <div id="bulletsView" class="tab-pane" role="tabpanel">
-            <div id="emptyBulletsState" class="empty-state">
-              <div class="empty-state-icon">📌</div>
-              <h3>Bullet Points Awaiting Summary</h3>
-              <p>Once you generate a summary, core actionable insights will automatically be formatted into study bullet points here.</p>
-            </div>
+          <!-- PRIMARY STUDY OUTPUTS VIEW: THREE INDEPENDENT SECTIONS RENDERED TOGETHER -->
+          <div id="studyOutputsView" class="tab-pane active" role="tabpanel">
+            <div class="study-outputs-stack">
 
-            <div id="activeBulletsContent" class="bullets-container hidden">
-              <div class="bullets-header">
-                <h4>High-Yield Core Takeaways</h4>
-                <span class="bullets-sub">Extracted key points for rapid revision</span>
-              </div>
-              <ul id="bulletsList" class="study-bullets-list"></ul>
-            </div>
-          </div>
-
-          <!-- TAB 3: INTERACTIVE STUDY FLASHCARDS VIEW -->
-          <div id="flashcardsView" class="tab-pane" role="tabpanel">
-            <div id="emptyFlashcardsState" class="empty-state">
-              <div class="empty-state-icon">🎴</div>
-              <h3>Flip-Cards Not Ready</h3>
-              <p>Your notes summary will be transformed into active-recall revision flashcards right here, or you can create custom cards manually.</p>
-              <button id="emptyAddFlashcardBtn" class="btn btn-primary btn-sm" style="margin-top: 1rem;">+ Add Custom Card</button>
-            </div>
-
-            <div id="activeFlashcardsContent" class="flashcards-wrapper hidden">
-              <div class="flashcards-top-bar">
-                <span class="flashcard-instruction">💡 Click any card to flip, or edit/export your deck</span>
-                <div class="flashcards-actions-group">
-                  <button id="addFlashcardBtn" class="btn btn-primary btn-sm" title="Create a new custom flashcard">+ Add Card</button>
-                  <button id="exportAnkiBtn" class="btn btn-secondary btn-sm" title="Export deck for Anki import (.txt tab-separated)">⬇ Anki</button>
-                  <button id="exportCsvBtn" class="btn btn-secondary btn-sm" title="Export deck as standard CSV (.csv)">⬇ CSV</button>
-                  <button id="reviewModeBtn" class="btn btn-secondary btn-sm" title="Full-screen focused card review">🎴 Review Mode</button>
-                  <button id="flipAllCardsBtn" class="btn btn-ghost btn-sm">Flip All</button>
+              <!-- SECTION 1: EXECUTIVE AI SUMMARY -->
+              <section id="summarySection" class="output-section-card section-summary-accent" aria-labelledby="summarySectionHeading">
+                <div class="output-section-header">
+                  <div class="output-section-title-group">
+                    <span class="output-section-badge badge-summary">1. Summary</span>
+                    <h3 id="summarySectionHeading">Cohesive Overview</h3>
+                  </div>
+                  <span class="output-section-hint">3–5 sentence synthesis</span>
                 </div>
-              </div>
-              <div id="flashcardsGrid" class="flashcards-grid">
-                <!-- Dynamically populated 3D flip-cards -->
-              </div>
+
+                <div id="summarySkeleton" class="skeleton-group hidden" aria-hidden="true">
+                  <div class="skeleton-line w-90"></div>
+                  <div class="skeleton-line w-100"></div>
+                  <div class="skeleton-line w-85"></div>
+                  <div class="skeleton-line w-65"></div>
+                </div>
+
+                <div id="emptySummaryState" class="empty-state empty-state-compact">
+                  <div class="empty-state-icon">🤖</div>
+                  <h3>Ready for Your Notes File</h3>
+                  <p>Upload any notes file on the left to automatically generate your cohesive <strong>Summary</strong>, distinct <strong>Key Points</strong>, and interactive <strong>Flashcards</strong>.</p>
+                </div>
+
+                <div id="activeSummaryContent" class="summary-result hidden">
+                  <div class="summary-meta-bar">
+                    <span id="summaryModelTag" class="meta-tag">⚡ Generated via Transformers.js (DistilBART)</span>
+                    <span id="compressionRatio" class="meta-tag meta-success">60% condensed</span>
+                  </div>
+                  <div id="summaryOutput" class="summary-prose"></div>
+                </div>
+              </section>
+
+              <!-- SECTION 2: KEY POINTS (FACTS, DEFINITIONS, FORMULAS) -->
+              <section id="keyPointsSection" class="output-section-card section-keypoints-accent" aria-labelledby="keyPointsSectionHeading">
+                <div class="output-section-header">
+                  <div class="output-section-title-group">
+                    <span class="output-section-badge badge-keypoints">2. Key Points</span>
+                    <h3 id="keyPointsSectionHeading">High-Yield Core Takeaways</h3>
+                  </div>
+                  <span class="output-section-hint">5–7 distinct facts, definitions &amp; formulas</span>
+                </div>
+
+                <div id="keyPointsSkeleton" class="skeleton-group hidden" aria-hidden="true">
+                  <div class="skeleton-pill"></div>
+                  <div class="skeleton-pill"></div>
+                  <div class="skeleton-pill"></div>
+                </div>
+
+                <div id="emptyBulletsState" class="empty-state empty-state-compact">
+                  <div class="empty-state-icon">📌</div>
+                  <h3>Key Points Awaiting Upload</h3>
+                  <p>Scannable facts, definitions, and formulas (non-overlapping with the summary) will render automatically here.</p>
+                </div>
+
+                <div id="activeBulletsContent" class="bullets-container hidden">
+                  <ul id="keyPointsOutput" class="study-bullets-list"></ul>
+                </div>
+              </section>
+
+              <!-- SECTION 3: INTERACTIVE STUDY FLASHCARDS -->
+              <section id="flashcardsSection" class="output-section-card section-flashcards-accent" aria-labelledby="flashcardsSectionHeading">
+                <div class="output-section-header">
+                  <div class="output-section-title-group">
+                    <span class="output-section-badge badge-flashcards">3. Flashcards</span>
+                    <h3 id="flashcardsSectionHeading">Interactive Active-Recall Deck</h3>
+                  </div>
+                  <span class="output-section-hint">4–6 flip cards (click to reveal)</span>
+                </div>
+
+                <div id="flashcardsSkeleton" class="skeleton-grid hidden" aria-hidden="true">
+                  <div class="skeleton-card"></div>
+                  <div class="skeleton-card"></div>
+                </div>
+
+                <div id="emptyFlashcardsState" class="empty-state empty-state-compact">
+                  <div class="empty-state-icon">🎴</div>
+                  <h3>Flashcards Awaiting Upload</h3>
+                  <p>Question-and-Answer flip cards will be generated automatically upon file upload, or add custom cards manually.</p>
+                  <button id="emptyAddFlashcardBtn" class="btn btn-primary btn-sm" style="margin-top: 0.75rem;">+ Add Custom Card</button>
+                </div>
+
+                <div id="activeFlashcardsContent" class="flashcards-wrapper hidden">
+                  <div class="flashcards-top-bar">
+                    <div class="flashcards-status-group">
+                      <span class="flashcard-instruction">💡 Click any card to flip</span>
+                      <span id="flashcardsStudiedBadge" class="meta-tag">0 / 0 flipped</span>
+                    </div>
+                    <div class="flashcards-actions-group">
+                      <button id="addFlashcardBtn" class="btn btn-primary btn-sm" title="Create a new custom flashcard">+ Add Card</button>
+                      <button id="exportAnkiBtn" class="btn btn-secondary btn-sm" title="Export deck for Anki import (.txt tab-separated)">⬇ Anki</button>
+                      <button id="exportCsvBtn" class="btn btn-secondary btn-sm" title="Export deck as standard CSV (.csv)">⬇ CSV</button>
+                      <button id="reviewModeBtn" class="btn btn-secondary btn-sm" title="Full-screen focused card review">🎴 Review Mode</button>
+                      <button id="flipAllCardsBtn" class="btn btn-ghost btn-sm">Flip All</button>
+                    </div>
+                  </div>
+                  <div id="flashcardsOutput" class="flashcards-grid">
+                    <!-- Dynamically populated 3D flip-cards -->
+                  </div>
+                </div>
+              </section>
+
             </div>
           </div>
 
@@ -689,6 +787,9 @@
       </div>
     </div>
   </div>
+
+  <!-- Floating Non-Blocking Toast Container -->
+  <div id="toastContainer" class="toast-container" aria-live="polite" aria-atomic="true"></div>
 
   <!-- Main JavaScript Orchestrator -->
   <script src="script.js" type="module"></script>

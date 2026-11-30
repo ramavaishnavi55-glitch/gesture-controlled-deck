@@ -649,3 +649,108 @@ test('Regression: initPomodoro declaration, forceReload on clear, and clickable 
   assert.match(scriptContent, /selectNote\(state\.activeNote\.id,\s*true\)/, 'Clear note must force-reload UI');
   assert.match(scriptContent, /fcReviewNext\.disabled\s*=\s*cards\.length\s*===\s*0/, 'Review Done button must stay clickable on last card');
 });
+
+// ============================================================================
+// SUITE 16: Single-Upload Auto-Trigger & Three Distinct Outputs
+// ============================================================================
+test('Independent UI Containers & Single-Upload Auto-Trigger Wiring', () => {
+  ['summaryOutput', 'keyPointsOutput', 'flashcardsOutput', 'quickUploadZone', 'tabAllOutputs'].forEach((id) => {
+    assert.ok(htmlContent.includes(`id="${id}"`), `index.html must define dedicated container #${id}`);
+  });
+
+  assert.match(
+    scriptContent,
+    /pdfFileInput\.addEventListener\(['"]change['"][\s\S]*?handleDocumentFile/,
+    'file input change event must immediately call handleDocumentFile'
+  );
+  assert.match(
+    scriptContent,
+    /async function handleDocumentFile[\s\S]*?triggerSummarization\(extractedText,\s*\{\s*autoTriggered:\s*true\s*\}\)/,
+    'handleDocumentFile must automatically trigger AI generation after reading file'
+  );
+  assert.match(scriptContent, /function renderSummaryOutput\(/, 'renderSummaryOutput must exist');
+  assert.match(scriptContent, /function renderKeyPointsOutput\(/, 'renderKeyPointsOutput must exist');
+  assert.match(scriptContent, /function renderFlashcardsOutput\(/, 'renderFlashcardsOutput must exist');
+});
+
+test('Structured JSON Parser & JavaScript Fallback Produce Distinct Summary, Key Points, and Flashcards', () => {
+  const parserMatch = scriptContent.match(/const STOPWORDS = new Set\([\s\S]*?\n(?=function triggerSummarization)/);
+  assert.ok(parserMatch, 'Structured study parser block must exist in script.js');
+
+  const {
+    buildStructuredStudyPrompt,
+    tryParseStructuredStudyJson,
+    parseStructuredStudyResponse
+  } = new Function(`
+    const calculateWordCount = ${calculateWordCount.toString()};
+    ${parserMatch[0]}
+    return { buildStructuredStudyPrompt, tryParseStructuredStudyJson, parseStructuredStudyResponse };
+  `)();
+
+  const sampleNotes = [
+    'Artificial Neural Networks (ANNs) are computational models inspired by biological neurons.',
+    'Biological neurons consist of dendrites, a soma, and an axon connected by synapses.',
+    'The ReLU activation function is given by f(x) = max(0, x) and prevents vanishing gradients in deep layers.',
+    'Non-linear activations are crucial because without them stacked layers collapse into a single linear transform.',
+    'Backpropagation computes partial derivatives of the loss using the calculus chain rule.',
+    'Stochastic Gradient Descent (SGD) updates weights using w = w - lr * grad to minimize prediction error.',
+    'Cross-entropy loss measures divergence between predicted probabilities and ground-truth labels.',
+    'Edge AI executes models inside browsers using WebAssembly (WASM) and WebGPU for 100% local privacy.'
+  ].join(' ');
+
+  // 1. Verify structured JSON prompt includes required keys
+  const prompt = buildStructuredStudyPrompt(sampleNotes, 'medium');
+  assert.match(prompt, /"summary"/);
+  assert.match(prompt, /"keyPoints"/);
+  assert.match(prompt, /"flashcards"/);
+
+  // 2. Verify JSON parsing handles fenced JSON output
+  const jsonReply = '```json\n' + JSON.stringify({
+    summary: 'Neural networks model biological computation using weighted layers and non-linear activations. Backpropagation and SGD optimize parameters to minimize prediction loss. Modern Edge AI runs these models privately inside web browsers.',
+    keyPoints: [
+      'ReLU formula: f(x) = max(0, x)',
+      'SGD update rule: w = w - lr * grad',
+      'Biological neuron parts: dendrites, soma, axon',
+      'Cross-entropy evaluates classification loss',
+      'WASM and WebGPU enable local browser inference'
+    ],
+    flashcards: [
+      { question: 'What is the ReLU formula?', answer: 'f(x) = max(0, x)' },
+      { question: 'How does SGD update weights?', answer: 'Subtracts learning rate times gradient from current weight.' },
+      { question: 'Why is backpropagation used?', answer: 'Computes loss partial derivatives via the chain rule.' },
+      { question: 'What enables local Edge AI in browsers?', answer: 'WebAssembly (WASM) and WebGPU.' }
+    ]
+  }) + '\n```';
+
+  const parsedDirect = tryParseStructuredStudyJson(jsonReply);
+  assert.ok(parsedDirect, 'tryParseStructuredStudyJson must parse fenced JSON');
+  assert.equal(parsedDirect.keyPoints.length, 5);
+  assert.equal(parsedDirect.flashcards.length, 4);
+
+  // 3. Verify fallback parser when model returns plain summarization prose (like DistilBART)
+  const distilBartProse = 'Artificial Neural Networks (ANNs) are computational models inspired by biological neurons. Non-linear activations are crucial because without them stacked layers collapse into a single linear transform. Edge AI executes models inside browsers using WebAssembly (WASM) and WebGPU for 100% local privacy.';
+  const fallback = parseStructuredStudyResponse(distilBartProse, sampleNotes);
+
+  assert.equal(fallback.usedStructuredJson, false);
+
+  // Summary: 3-5 sentences cohesive paragraph
+  const summarySentences = fallback.summary.split(/(?<=[.?!])\s+/).filter(Boolean);
+  assert.ok(summarySentences.length >= 3 && summarySentences.length <= 5, `Expected 3-5 summary sentences, got ${summarySentences.length}`);
+
+  // Key Points: 5-7 distinct bullet points that do NOT repeat summary sentences verbatim
+  assert.ok(fallback.keyPoints.length >= 5 && fallback.keyPoints.length <= 7, `Expected 5-7 key points, got ${fallback.keyPoints.length}`);
+  const summaryLowerSet = new Set(summarySentences.map(s => s.toLowerCase()));
+  fallback.keyPoints.forEach((pt) => {
+    assert.ok(!summaryLowerSet.has(pt.toLowerCase()), `Key point should not repeat summary verbatim: "${pt}"`);
+  });
+
+  // Flashcards: 4-6 distinct Q&A objects that differ from both summary and keyPoints
+  assert.ok(fallback.flashcards.length >= 4 && fallback.flashcards.length <= 6, `Expected 4-6 flashcards, got ${fallback.flashcards.length}`);
+  const bulletLowerSet = new Set(fallback.keyPoints.map(b => b.toLowerCase()));
+  fallback.flashcards.forEach((card) => {
+    assert.ok(card.question.length > 8, 'Flashcard question must be meaningful');
+    assert.ok(card.answer.length > 4, 'Flashcard answer must be non-empty');
+    assert.ok(!summaryLowerSet.has(card.answer.toLowerCase()), 'Flashcard answer must not duplicate summary sentence');
+    assert.ok(!bulletLowerSet.has(card.answer.toLowerCase()), 'Flashcard answer must not duplicate key point verbatim');
+  });
+});

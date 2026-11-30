@@ -79,16 +79,36 @@ class TranscriberPipeline {
 }
 
 /**
+ * Prepares long uploaded lecture text for seq2seq summarization models (~1024 tokens)
+ * by sampling representative segments across beginning, middle, and end.
+ */
+function prepareTextForSummarizer(rawText, maxChars = 3400) {
+  const cleaned = String(rawText || '').replace(/\r\n/g, '\n').replace(/\s+/g, ' ').trim();
+  if (cleaned.length <= maxChars) return cleaned;
+
+  const headLen = Math.floor(maxChars * 0.45);
+  const midLen = Math.floor(maxChars * 0.3);
+  const tailLen = maxChars - headLen - midLen;
+  const midStart = Math.max(headLen, Math.floor((cleaned.length - midLen) / 2));
+
+  return [
+    cleaned.slice(0, headLen).trim(),
+    cleaned.slice(midStart, midStart + midLen).trim(),
+    cleaned.slice(cleaned.length - tailLen).trim()
+  ].filter(Boolean).join(' ... ');
+}
+
+/**
  * Message Event Listener:
  * Receives execution tasks from the main UI thread (script.js).
  */
 self.addEventListener('message', async (event) => {
-  const { action, text, options, audio } = event.data;
+  const { action, text, prompt, options, audio } = event.data;
 
   // --------------------------------------------------------------------------
-  // ACTION: SUMMARIZE
+  // ACTION: SUMMARIZE / GENERATE STRUCTURED STUDY PACK
   // --------------------------------------------------------------------------
-  if (action === 'summarize') {
+  if (action === 'summarize' || action === 'generate_study_pack') {
     try {
       // Step A: Notify main thread that pipeline retrieval has started
       self.postMessage({
@@ -110,22 +130,21 @@ self.addEventListener('message', async (event) => {
       self.postMessage({
         type: 'status',
         status: 'generating',
-        message: 'Analyzing lecture notes & generating summary...'
+        message: 'Generating cohesive Summary, Key Points & Flashcards...'
       });
 
-      // Step D: Calculate token boundaries based on length preference
-      // Options passed from script.js:
-      // - short: max 60 tokens
-      // - medium: max 130 tokens
-      // - detailed: max 230 tokens
-      const maxNewTokens = options?.maxTokens || 130;
-      const minNewTokens = options?.minTokens || 40;
+      // Step D: Calculate token boundaries for cohesive 3-5 sentence overview
+      const maxNewTokens = options?.maxTokens || 175;
+      const minNewTokens = options?.minTokens || 70;
+      const preparedInput = prepareTextForSummarizer(text);
 
       const startTime = performance.now();
 
       // Step E: Run inference!
-      // This feeds the input text into the tokenizers and ONNX Runtime WASM backend
-      const result = await summarizer(text, {
+      // Note: distilbart-cnn-6-6 is a summarization-only model that does not follow
+      // JSON instruction prompts, so we feed clean document text to obtain a clean
+      // overview and pair it with the structured parser in script.js.
+      const result = await summarizer(preparedInput, {
         max_new_tokens: maxNewTokens,
         min_new_tokens: minNewTokens,
         temperature: 0.7,
@@ -135,14 +154,16 @@ self.addEventListener('message', async (event) => {
 
       const inferenceTimeMs = Math.round(performance.now() - startTime);
 
-      // Step F: Extract summary string from the returned pipeline structure
-      // Result is an array of objects: [{ summary_text: "..." }]
-      const summaryText = result[0]?.summary_text || '';
+      // Step F: Extract generated string from the returned pipeline structure
+      const rawOutput = (result[0]?.summary_text || result[0]?.generated_text || '').trim();
 
-      // Step G: Send completed result back to script.js
+      // Step G: Send completed result back to script.js for JSON / fallback parsing
       self.postMessage({
         type: 'complete',
-        summary: summaryText.trim(),
+        summary: rawOutput,
+        rawOutput: rawOutput,
+        modelType: 'summarization-only',
+        promptUsed: prompt || '',
         inferenceTimeMs: inferenceTimeMs
       });
 
